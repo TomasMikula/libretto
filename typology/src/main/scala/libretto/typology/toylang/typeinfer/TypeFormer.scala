@@ -139,7 +139,8 @@ private[typeinfer] type FixOrPFix[T] = OneOf
   | "pfix" :: (Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T])
   ]
 
-private[typeinfer] type NonAbstractType[T] = OneOf
+/** Libretto representation of toylang's type constructors ([[TypeConstructor]]), one that is [[Unifiable]] (usable in a [[Propagator]]). */
+private[typeinfer] type TypeFormer[T] = OneOf
   [ "unit" ::  Done
   | "int" :: Done
   | "string" :: Done
@@ -149,45 +150,45 @@ private[typeinfer] type NonAbstractType[T] = OneOf
   | "pair" :: (T |*| T)
   ]
 
-private[typeinfer] object NonAbstractType {
-  type Mismatch[T] = NonAbstractType[T] |*| NonAbstractType[T]
+private[typeinfer] object TypeFormer {
+  type Mismatch[T] = TypeFormer[T] |*| TypeFormer[T]
 
   private def inject[V, T](using
-    u: Unapply[NonAbstractType[T], OneOf],
+    u: Unapply[TypeFormer[T], OneOf],
   )(
     label: String,
   )(using
     i: OneOf.IsCaseOf[label.type, u.A]
-  ): i.Type -⚬ NonAbstractType[T] =
+  ): i.Type -⚬ TypeFormer[T] =
     OneOf
       .inject(label)
       .to(using u.ev.flip)
 
   private def partition[T](using
-    u: Unapply[NonAbstractType[T], OneOf],
+    u: Unapply[TypeFormer[T], OneOf],
     cs: OneOf.CaseList[u.A],
   ): OneOf.Partitioning[u.A] =
-    OneOf.partition[NonAbstractType[T]]
+    OneOf.partition[TypeFormer[T]]
 
-  def Pair[T]: Extractor[-⚬, |*|, NonAbstractType[T], T |*| T] =
+  def Pair[T]: Extractor[-⚬, |*|, TypeFormer[T], T |*| T] =
     partition[T]["pair"]
 
-  def Either[T]: Extractor[-⚬, |*|, NonAbstractType[T], T |*| T] =
+  def Either[T]: Extractor[-⚬, |*|, TypeFormer[T], T |*| T] =
     partition[T]["either"]
 
-  def RecCall[T]: Extractor[-⚬, |*|, NonAbstractType[T], T |*| T] =
+  def RecCall[T]: Extractor[-⚬, |*|, TypeFormer[T], T |*| T] =
     partition[T]["recCall"]
 
-  def fix[T]: Val[TypeConstructor.Fix[Nothing, ?]] -⚬ NonAbstractType[T] =
+  def fix[T]: Val[TypeConstructor.Fix[Nothing, ?]] -⚬ TypeFormer[T] =
     RecType.reinject ∘ Fix.reinject
 
-  def pfixs[T]: (Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T]) -⚬ NonAbstractType[T] =
+  def pfixs[T]: (Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T]) -⚬ TypeFormer[T] =
     RecType.reinject ∘ PFix.reinject
 
-  def pfix[T]: (Val[TypeConstructor.PFix[Nothing, ●, ?]] |*| T) -⚬ NonAbstractType[T] =
+  def pfix[T]: (Val[TypeConstructor.PFix[Nothing, ●, ?]] |*| T) -⚬ TypeFormer[T] =
     pfixs ∘ par(mapVal(p => p), Types.SingleType[T].reinject)
 
-  def RecType[T]: Extractor[-⚬, |*|, NonAbstractType[T], FixOrPFix[T]] =
+  def RecType[T]: Extractor[-⚬, |*|, TypeFormer[T], FixOrPFix[T]] =
     partition[T]["recType"]
 
   def Fix[T]: Extractor[-⚬, |*|, FixOrPFix[T], Val[TypeConstructor.Fix[Nothing, ?]]] =
@@ -196,19 +197,19 @@ private[typeinfer] object NonAbstractType {
   def PFix[T]: Extractor[-⚬, |*|, FixOrPFix[T], Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T]] =
     OneOf.partition[FixOrPFix[T]]["pfix"]
 
-  def String[T]: Extractor[-⚬, |*|, NonAbstractType[T], Done] =
+  def String[T]: Extractor[-⚬, |*|, TypeFormer[T], Done] =
     partition[T]["string"]
 
-  def Int[T]: Extractor[-⚬, |*|, NonAbstractType[T], Done] =
+  def Int[T]: Extractor[-⚬, |*|, TypeFormer[T], Done] =
     partition[T]["int"]
 
-  def Unit[T]: Extractor[-⚬, |*|, NonAbstractType[T], Done] =
+  def Unit[T]: Extractor[-⚬, |*|, TypeFormer[T], Done] =
     partition[T]["unit"]
 
   def lift[T](
     t: Type[Nothing],
   )(
-    inject: NonAbstractType[T] -⚬ T,
+    inject: TypeFormer[T] -⚬ T,
   ): One -⚬ T = {
     import libretto.typology.toylang.types.{TypeConstructor as TC}
 
@@ -222,7 +223,7 @@ private[typeinfer] object NonAbstractType {
       .get(Map_○, Map_●)
   }
 
-  def isPair[T]: NonAbstractType[T] -⚬ (NonAbstractType[T] |+| (T |*| T)) =
+  def isPair[T]: TypeFormer[T] -⚬ (TypeFormer[T] |+| (T |*| T)) =
     λ { t =>
       switch(t)
         .is { case Pair(r |*| s) => injectR(r |*| s) }
@@ -230,7 +231,7 @@ private[typeinfer] object NonAbstractType {
         .end
     }
 
-  def isRecCall[T]: NonAbstractType[T] -⚬ (NonAbstractType[T] |+| (T |*| T)) =
+  def isRecCall[T]: TypeFormer[T] -⚬ (TypeFormer[T] |+| (T |*| T)) =
     λ { t =>
       switch(t)
         .is { case RecCall(r |*| s) => injectR(r |*| s) }
@@ -238,7 +239,7 @@ private[typeinfer] object NonAbstractType {
         .end
     }
 
-  def map[T, U]: Sub[T, U] -⚬ (NonAbstractType[T] =⚬ NonAbstractType[U]) =
+  def map[T, U]: Sub[T, U] -⚬ (TypeFormer[T] =⚬ TypeFormer[U]) =
     λ { case *(g) =>
       λ.closure.rec { self =>
         switch(_)
@@ -256,7 +257,7 @@ private[typeinfer] object NonAbstractType {
 
   def mapWith[X, A, B](using
     X: CloseableCosemigroup[X],
-  ): Sub[X |*| A, B] -⚬ ((X |*| NonAbstractType[A]) =⚬ NonAbstractType[B]) =
+  ): Sub[X |*| A, B] -⚬ ((X |*| TypeFormer[A]) =⚬ TypeFormer[B]) =
     λ { case *(g) =>
       λ.closure.rec { self =>
         { case +(x) |*| t =>
@@ -276,7 +277,7 @@ private[typeinfer] object NonAbstractType {
 
   def splitMap[T, Y, Z]: (
     Sub[T, Y |*| Z],
-  ) -⚬ (NonAbstractType[T] =⚬ (NonAbstractType[Y] |*| NonAbstractType[Z])) =
+  ) -⚬ (TypeFormer[T] =⚬ (TypeFormer[Y] |*| TypeFormer[Z])) =
     λ { case *(f) => λ.closure.rec { self => t =>
       switch(t)
         .is { case Pair(r |*| s) =>
@@ -307,12 +308,12 @@ private[typeinfer] object NonAbstractType {
 
   def split[T]: (
     Sub[T, T |*| T],
-  ) -⚬ (NonAbstractType[T] =⚬ (NonAbstractType[T] |*| NonAbstractType[T])) =
+  ) -⚬ (TypeFormer[T] =⚬ (TypeFormer[T] |*| TypeFormer[T])) =
     splitMap[T, T, T]
 
   def merge[V, T]: (
     Sub[T |*| T, T],
-  ) -⚬ ((NonAbstractType[T] |*| NonAbstractType[T]) =⚬ (Mismatch[T] |+| NonAbstractType[T])) =
+  ) -⚬ ((TypeFormer[T] |*| TypeFormer[T]) =⚬ (Mismatch[T] |+| TypeFormer[T])) =
     λ { case *(g) => λ.closure { case a |*| b =>
       switch(a |*| b)
         .is { case Pair(a1 |*| a2) |*| Pair(b1 |*| b2) => Pair(g(a1 |*| b1) |*| g(a2 |*| b2)) |> injectR }
@@ -350,7 +351,7 @@ private[typeinfer] object NonAbstractType {
   def output[V, T]: (
     /* outputElem: */ Sub[T, Val[Type[V]]] |*|
     /* selfRef:    */ Sub[Val[V], Val[Type[V]]]
-  ) -⚬ (NonAbstractType[T] =⚬ Val[Type[V]]) =
+  ) -⚬ (TypeFormer[T] =⚬ Val[Type[V]]) =
     λ { case *(outputElem) |*| *(selfRef) =>
       λ.closure.rec { self =>
         { x =>
@@ -389,7 +390,7 @@ private[typeinfer] object NonAbstractType {
   def close[V, T]: (
     /* closeElem: */ Sub[T, Done] |*|
     /* closeVar: */  Sub[Val[V], Done]
-  ) -⚬ (NonAbstractType[T] =⚬ Done) =
+  ) -⚬ (TypeFormer[T] =⚬ Done) =
     λ { case *(closeElem) |*| *(closeVar) =>
       λ.closure.rec { self =>
         { t =>
@@ -410,7 +411,7 @@ private[typeinfer] object NonAbstractType {
   def awaitPosFst[V, T]: (
     Sub[Done |*| T, T] |*|
     Sub[Done |*| Val[V], Val[V]]
-  ) -⚬ ((Done |*| NonAbstractType[T]) =⚬ NonAbstractType[T]) =
+  ) -⚬ ((Done |*| TypeFormer[T]) =⚬ TypeFormer[T]) =
     λ { case *(g) |*| *(h) =>
       λ.closure.rec { self =>
         { case d |*| t =>
@@ -429,7 +430,7 @@ private[typeinfer] object NonAbstractType {
     }
 
   private class CompilationTarget[T](
-    lift: NonAbstractType[T] -⚬ T,
+    lift: TypeFormer[T] -⚬ T,
   ) {
     def toTypes[P, Q](pq: P as Q)(using p: KindN[P]): Q -⚬ Types[T] =
       pq match
@@ -451,7 +452,7 @@ private[typeinfer] object NonAbstractType {
       KindN[P],
     ): Q -⚬ T =
       λ { q =>
-        (constantVal(f) |*| toTypes(pq)(q)) |> NonAbstractType.pfixs > lift
+        (constantVal(f) |*| toTypes(pq)(q)) |> TypeFormer.pfixs > lift
       }
 
     def doCompilePrimitive[k, l, q](
@@ -467,13 +468,13 @@ private[typeinfer] object NonAbstractType {
         case StringType() =>
           MappedMorphism(Map_○, done > String.reinject > lift, Map_●)
         case TypeConstructor.Pair() =>
-          MappedMorphism(Pair(Map_●, Map_●), NonAbstractType.Pair.reinject > lift, Map_●)
+          MappedMorphism(Pair(Map_●, Map_●), TypeFormer.Pair.reinject > lift, Map_●)
         case Sum() =>
           MappedMorphism(Pair(Map_●, Map_●), Either.reinject > lift, Map_●)
         case TypeConstructor.RecCall() =>
-          MappedMorphism(Pair(Map_●, Map_●), NonAbstractType.RecCall.reinject > lift, Map_●)
+          MappedMorphism(Pair(Map_●, Map_●), TypeFormer.RecCall.reinject > lift, Map_●)
         case f @ TypeConstructor.Fix(_, _) =>
-          MappedMorphism(Map_○, const(f) > NonAbstractType.fix > lift, Map_●)
+          MappedMorphism(Map_○, const(f) > TypeFormer.fix > lift, Map_●)
         case p @ TypeConstructor.PFix(_, _) =>
           import p.g.inKind1
           MappedMorphism(fk, compilePFix(fk, p), Map_●)
@@ -542,36 +543,36 @@ private[typeinfer] object NonAbstractType {
       }
   }
 
-  given Unifiable[NonAbstractType, Type[Label]] with {
-    override def map[A, B]: Sub[A, B] -⚬ (NonAbstractType[A] =⚬ NonAbstractType[B]) =
-      NonAbstractType.map
+  given Unifiable[TypeFormer, Type[Label]] with {
+    override def map[A, B]: Sub[A, B] -⚬ (TypeFormer[A] =⚬ TypeFormer[B]) =
+      TypeFormer.map
 
     override def mapWith[X, A, B](using CloseableCosemigroup[X]): (
       Sub[X |*| A, B]
-    ) -⚬ ((X |*| NonAbstractType[A]) =⚬ NonAbstractType[B]) =
-      NonAbstractType.mapWith
+    ) -⚬ ((X |*| TypeFormer[A]) =⚬ TypeFormer[B]) =
+      TypeFormer.mapWith
 
     override def merge[A]: (
       Sub[A |*| A, A]
-    ) -⚬ ((NonAbstractType[A] |*| NonAbstractType[A]) =⚬ (Mismatch[A] |+| NonAbstractType[A])) =
-      NonAbstractType.merge
+    ) -⚬ ((TypeFormer[A] |*| TypeFormer[A]) =⚬ (Mismatch[A] |+| TypeFormer[A])) =
+      TypeFormer.merge
 
     override def split[A]: (
       Sub[A, A |*| A]
-    ) -⚬ (NonAbstractType[A] =⚬ (NonAbstractType[A] |*| NonAbstractType[A])) =
-      NonAbstractType.split
+    ) -⚬ (TypeFormer[A] =⚬ (TypeFormer[A] |*| TypeFormer[A])) =
+      TypeFormer.split
 
-    override def output[A]: Sub[A, Val[Type[Label]]] -⚬ (NonAbstractType[A] =⚬ Val[Type[Label]]) =
+    override def output[A]: Sub[A, Val[Type[Label]]] -⚬ (TypeFormer[A] =⚬ Val[Type[Label]]) =
       introSnd(sub(mapVal(Type.forbiddenSelfReference[Label](_)))) >
-      NonAbstractType.output
+      TypeFormer.output
 
-    override def close[A]: Sub[A, Done] -⚬ (NonAbstractType[A] =⚬ Done) =
+    override def close[A]: Sub[A, Done] -⚬ (TypeFormer[A] =⚬ Done) =
       introSnd(sub(neglect)) >
-      NonAbstractType.close
+      TypeFormer.close
 
 
-    override def awaitPosFst[A]: Sub[Done |*| A, A] -⚬ ((Done |*| NonAbstractType[A]) =⚬ NonAbstractType[A]) =
+    override def awaitPosFst[A]: Sub[Done |*| A, A] -⚬ ((Done |*| TypeFormer[A]) =⚬ TypeFormer[A]) =
       introSnd(sub(summon[Junction.Positive[Val[Label]]].awaitPosFst)) >
-      NonAbstractType.awaitPosFst
+      TypeFormer.awaitPosFst
   }
 }

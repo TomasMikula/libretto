@@ -15,9 +15,9 @@ object TypeInference {
       State(n => (n+1, Label(n)))
   }
 
-  private given pg: Propagator[NonAbstractType, Type[Label], Label] =
-    import NonAbstractType.given
-    Propagator.instance[NonAbstractType, Type[Label], Label](
+  private given pg: Propagator[TypeFormer, Type[Label], Label] =
+    import TypeFormer.given
+    Propagator.instance[TypeFormer, Type[Label], Label](
       Type.abstractType,
       Type.typeMismatch(_, _),
       Type.forbiddenSelfReference(_),
@@ -71,13 +71,13 @@ object TypeInference {
   }
 
   def reconstructTypes[M[_], A, B](f: Fun[A, B])(using
-    pg: Propagator[NonAbstractType, Type[Label], Label],
+    pg: Propagator[TypeFormer, Type[Label], Label],
   )(using
     gen: VarGen[M, Label],
     M: Monad[M],
   ): M[One -⚬ (pg.Wire |*| Val[TypedFun[A, B]] |*| pg.Wire)] = {
     import gen.newVar
-    import NonAbstractType.{Either, Int, Pair, RecCall, String, Unit}
+    import TypeFormer.{Either, Int, Pair, RecCall, String, Unit}
     import pg.{Wire, ctor, merge, output, probe, split}
 
     val nested: pg.Nested = pg.nested
@@ -102,7 +102,7 @@ object TypeInference {
       constant(probe(v))
 
     def liftType(t: Type[Nothing]): One -⚬ Wire =
-      NonAbstractType.lift(t)(ctor)
+      TypeFormer.lift(t)(ctor)
 
     f match {
       case Fun.IdFun() =>
@@ -304,11 +304,11 @@ object TypeInference {
           tf > λ { case aba |*| f |*| b1 =>
             npg.peek(npg.drain(aba)) either {
               case Left(aba) =>
-                NonAbstractType.isPair(aba) either {
+                TypeFormer.isPair(aba) either {
                   case Right(ab |*| a1) =>
                     npg.peek(ab) either {
                       case Left(ab) =>
-                        NonAbstractType.isRecCall(ab) either {
+                        TypeFormer.isRecCall(ab) either {
                           case Right(a0 |*| b0) =>
                             val a = merge(lower(a0) |*| lower(a1))
                             val b = merge(lower(b0) |*| unnest(b1))
