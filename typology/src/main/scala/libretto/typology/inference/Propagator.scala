@@ -6,7 +6,6 @@ import libretto.scaletto.StarterKit.{|| as |, *}
 import scala.annotation.targetName
 
 trait Propagator[F[_], T, V] {
-  type Label
   type Tp
   type TypeOutlet
 
@@ -22,8 +21,7 @@ trait Propagator[F[_], T, V] {
   def output: Tp -⚬ Val[T] = tap > write
   def close: Tp -⚬ Done
 
-  def label(v: V): One -⚬ Label
-  def abstractTypeTap: Label -⚬ (Tp |*| Val[T])
+  def probe(v: V): One -⚬ (Tp |*| Val[T])
 
   trait Nested {
     val propagator: Propagator[F, T, V]
@@ -94,8 +92,7 @@ private[inference] class PropagatorImpl[
 )(using
   Junction.Positive[P],
 ) extends Propagator[F, T, V] { self =>
-
-  override type Label = labels.Label
+  import labels.Label
 
   private type TypeOutletF[X] = OneOf
     [ "TypeFormer" :: F[X]
@@ -558,7 +555,10 @@ private[inference] class PropagatorImpl[
       F.awaitPosFst(subroutine(TypeOutlet.awaitPosFst))(d |*| ft)
   }
 
-  override lazy val abstractTypeTap: Label -⚬ (Tp |*| Val[T]) =
+  override def probe(v: V): One -⚬ (Tp |*| Val[T]) =
+    labels.create(v) > abstractTypeTap
+
+  private lazy val abstractTypeTap: Label -⚬ (Tp |*| Val[T]) =
     sharedCode {
       λ { lbl =>
         val l1 |*| l2 = labels.split(lbl)
@@ -638,9 +638,6 @@ private[inference] class PropagatorImpl[
         }
       }
     }
-
-  override def label(v: V): One -⚬ Label =
-    labels.create(v)
 
   override lazy val nested: Nested = {
     val nl = labels.nested

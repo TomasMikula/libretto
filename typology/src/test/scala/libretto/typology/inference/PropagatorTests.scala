@@ -230,7 +230,6 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       )
     import pg.{
       Tp,
-      abstractTypeTap,
       close,
       merge,
       nested,
@@ -244,28 +243,22 @@ class PropagatorTests extends ScalatestStarterTestSuite {
     val nested = pg.nested
     import nested.{lower, propagator as npg, unnest}
 
-    extension (pg: Propagator[IType[Val[Label], _], Type, Label])
-      def mkLabel(n: Int): One -⚬ pg.Label =
-        pg.label(Label(n))
-
-      def lbl(n: Int)(using
+    extension (pg: Propagator[IType[Val[Label], _], Type, Label]) {
+      def mkProbe(n: Int)(using
         SourcePos,
         LambdaContext,
-      ): $[pg.Label] =
-        constant(mkLabel(n))
+      ): $[pg.Tp |*| Val[Type]] =
+        constant(pg.probe(Label(n)))
 
-      def abstractTypeSplit: pg.Label -⚬ (pg.Tp |*| Val[Type] |*| pg.Tp) =
-        pg.abstractTypeTap > λ { case t |*| o =>
+      def mkProbe2(n: Int)(using
+        SourcePos,
+        LambdaContext,
+      ): $[pg.Tp |*| Val[Type] |*| pg.Tp] =
+        mkProbe(n) |> λ { case t |*| o =>
           val t1 |*| t2 = pg.split(t)
           t1 |*| o |*| t2
         }
-
-
-    def label(n: Int)(using
-      SourcePos,
-      LambdaContext,
-    ): $[pg.Label] =
-      pg.lbl(n)
+    }
 
     def assertAbstract(t: Type)(using SourcePos): Outcome[Label] =
       t match {
@@ -282,7 +275,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "newAbstractType" -> TestCase
         .interactWith {
           val prg: Done -⚬ Val[Type] = λ { d =>
-            val x1 |*| t |*| x2 = pg.abstractTypeSplit(label(1))
+            val x1 |*| t |*| x2 = pg.mkProbe2(1)
             t
               .waitFor(d)
               .waitFor(close(x1))
@@ -300,7 +293,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "nested.newAbstractType" -> TestCase
         .interactWith {
           val prg: Done -⚬ Val[Type] = λ { d =>
-            val x1 |*| t |*| x2 = npg.abstractTypeSplit(npg.lbl(1))
+            val x1 |*| t |*| x2 = npg.mkProbe2(1)
             t
               .waitFor(d)
               .waitFor(npg.close(x1))
@@ -318,7 +311,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "nested.newAbstractType unnest before close" -> TestCase
         .interactWith {
           val prg: Done -⚬ Val[Type] = λ { d =>
-            val x1 |*| t |*| x2 = npg.abstractTypeSplit(npg.lbl(1))
+            val x1 |*| t |*| x2 = npg.mkProbe2(1)
             t
               .waitFor(d)
               .waitFor(close(nested.unnest(x1)))
@@ -336,8 +329,8 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "merge abstract types" -> TestCase
         .interactWith {
           val prg: Done -⚬ Val[Type] = λ { d =>
-            val a |*| t1 = abstractTypeTap(label(1))
-            val b |*| t2 = abstractTypeTap(label(2))
+            val a |*| t1 = pg.mkProbe(1)
+            val b |*| t2 = pg.mkProbe(2)
             val t = merge(a |*| b)
             output(t)
               .waitFor(d)
@@ -356,9 +349,9 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "merge 3 abstract types" -> TestCase
         .interactWith {
           λ { d =>
-            val a |*| t1 = abstractTypeTap(label(1))
-            val b |*| t2 = abstractTypeTap(label(2))
-            val c |*| t3 = abstractTypeTap(label(3))
+            val a |*| t1 = pg.mkProbe(1)
+            val b |*| t2 = pg.mkProbe(2)
+            val c |*| t3 = pg.mkProbe(3)
             val t = merge(a |*| merge(b |*| c))
             output(t) ** (t1 ** t2 ** t3)
               .waitFor(d)
@@ -378,10 +371,10 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "merge 4 abstract types" -> TestCase
         .interactWith {
           λ { start =>
-            val a |*| t1 = abstractTypeTap(label(1))
-            val b |*| t2 = abstractTypeTap(label(2))
-            val c |*| t3 = abstractTypeTap(label(3))
-            val d |*| t4 = abstractTypeTap(label(4))
+            val a |*| t1 = pg.mkProbe(1)
+            val b |*| t2 = pg.mkProbe(2)
+            val c |*| t3 = pg.mkProbe(3)
+            val d |*| t4 = pg.mkProbe(4)
             val t = merge(merge(a |*| b) |*| merge(c |*| d))
             output(t) ** ((t1 ** t2) ** (t3 ** t4))
               .waitFor(start)
@@ -402,7 +395,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "split abstract type" -> TestCase
         .interactWith {
           λ { d =>
-            val a |*| t = abstractTypeTap(label(1))
+            val a |*| t = pg.mkProbe(1)
             val x |*| y = split(a)
             (t ** output(x) ** output(y))
               .waitFor(d)
@@ -424,7 +417,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "split abstract type into 3" -> TestCase
         .interactWith {
           λ { d =>
-            val a |*| t = abstractTypeTap(label(1))
+            val a |*| t = pg.mkProbe(1)
             val x |*| yz = split(a)
             val y |*| z = split(yz)
             (t ** output(x) ** output(y) ** output(z))
@@ -445,7 +438,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "split abstract type into 4" -> TestCase
         .interactWith {
           λ { start =>
-            val x |*| t = abstractTypeTap(label(1))
+            val x |*| t = pg.mkProbe(1)
             val ab |*| cd = split(x)
             val a |*| b = split(ab)
             val c |*| d = split(cd)
@@ -468,7 +461,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "split and unnest abstract type" -> TestCase
         .interactWith {
           λ { d =>
-            val a |*| t = npg.abstractTypeTap(npg.lbl(1))
+            val a |*| t = npg.mkProbe(1)
             val a1 |*| a2 = npg.split(a)
             val b = merge(unnest(a1) |*| unnest(a2))
             (t ** (output(unnest(a1)) ** output(unnest(a2))))
@@ -488,7 +481,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "split and merge abstract type" -> TestCase
         .interactWith {
           λ { d =>
-            val a |*| t = abstractTypeTap(label(1))
+            val a |*| t = pg.mkProbe(1)
             val a1 |*| a2 = split(a)
             val b = merge(a1 |*| a2)
             (t ** output(b))
@@ -507,8 +500,8 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "split abstract type, merge with another abstract type" -> TestCase
         .interactWith {
           λ { start =>
-            val a |*| ta = abstractTypeTap(label(1))
-            val b |*| tb = abstractTypeTap(label(2))
+            val a |*| ta = pg.mkProbe(1)
+            val b |*| tb = pg.mkProbe(2)
             val a1 |*| a2 = split(a)
             val c = merge(a2 |*| b)
             ((output(c) ** output(a1)) ** (ta ** tb))
@@ -529,8 +522,8 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "split two abstract types, merge one from each" -> TestCase
         .interactWith {
           λ { start =>
-            val a |*| ta = abstractTypeTap(label(1))
-            val b |*| tb = abstractTypeTap(label(2))
+            val a |*| ta = pg.mkProbe(1)
+            val b |*| tb = pg.mkProbe(2)
             val a1 |*| a2 = split(a)
             val b1 |*| b2 = split(b)
             val c = merge(a2 |*| b2)
@@ -553,7 +546,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "unnest" -> TestCase
         .interactWith {
           λ { d =>
-            val a |*| t = npg.abstractTypeTap(npg.lbl(1))
+            val a |*| t = npg.mkProbe(1)
             val b = nested.unnest(a)
             output(b) |*| (t waitFor d)
           }
@@ -571,7 +564,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "split abstract type, unnest, merge" -> TestCase
         .interactWith {
           λ { d =>
-            val a |*| t = npg.abstractTypeTap(npg.lbl(1))
+            val a |*| t = npg.mkProbe(1)
             val a1 |*| a2 = npg.split(a)
             val b1 = unnest(a1)
             val b2 = unnest(a2)
@@ -592,8 +585,8 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "construct and deconstruct RecCall[A, B]" -> TestCase
         .interactWith {
           λ { start =>
-            val a |*| ta = abstractTypeTap(label(1))
-            val b |*| tb = abstractTypeTap(label(2))
+            val a |*| ta = pg.mkProbe(1)
+            val b |*| tb = pg.mkProbe(2)
             Tp(recCall(a |*| b))
               |*| (ta |*| tb.waitFor(start))
           }
@@ -619,8 +612,8 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "construct and deconstruct (RecCall[A, B], A)" -> TestCase
         .interactWith {
           λ { start =>
-            val a |*| ta = abstractTypeTap(label(1))
-            val b |*| tb = abstractTypeTap(label(2))
+            val a |*| ta = pg.mkProbe(1)
+            val b |*| tb = pg.mkProbe(2)
             val a1 |*| a2 = split(a)
             Tp(pair(Tp(recCall(a1 |*| b)) |*| a2))
               |*| (ta |*| tb.waitFor(start))
@@ -658,8 +651,8 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "construct and deconstruct (RecCall[A, B], A), merge after deconstruction" -> TestCase
         .interactWith {
           λ { start =>
-            val a |*| ta = npg.abstractTypeTap(npg.lbl(1))
-            val b |*| tb = npg.abstractTypeTap(npg.lbl(2))
+            val a |*| ta = npg.mkProbe(1)
+            val b |*| tb = npg.mkProbe(2)
             val a1 |*| a2 = npg.split(a)
             val b1 |*| b2 = npg.split(b)
             npg.Tp(pair(npg.Tp(recCall(a1 |*| b1)) |*| a2)) |*| b2
@@ -699,7 +692,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       "prevent a = (a, a)" -> TestCase
         .interactWith {
           λ { d =>
-            val a |*| t = abstractTypeTap(label(1))
+            val a |*| t = pg.mkProbe(1)
             val a1 |*| a2 = split(a)
             val a3 |*| a4 = split(a2)
             val aa = Tp(pair(a3 |*| a4))

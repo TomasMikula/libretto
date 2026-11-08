@@ -78,7 +78,7 @@ object TypeInference {
   ): M[One -⚬ (pg.Tp |*| Val[TypedFun[A, B]] |*| pg.Tp)] = {
     import gen.newVar
     import NonAbstractType.{Either, Int, Pair, RecCall, String, Unit}
-    import pg.{Tp, TypeOutlet, label, merge, output, split}
+    import pg.{Tp, TypeOutlet, merge, output, probe, split}
 
     val nested: pg.Nested = pg.nested
     import nested.{lower, propagator as npg, unnest}
@@ -90,7 +90,7 @@ object TypeInference {
       SourcePos,
       LambdaContext,
     ): $[pg.Tp |*| Val[Type[Label]] |*| pg.Tp] =
-      constant(label(v)) |> pg.abstractTypeTap > λ { case s |*| t =>
+      constant(probe(v)) |> λ { case s |*| t =>
         val s1 |*| s2 = split(s)
         s1 |*| t |*| s2
       }
@@ -99,7 +99,7 @@ object TypeInference {
       SourcePos,
       LambdaContext,
     ): $[pg.Tp |*| Val[Type[Label]]] =
-      pg.abstractTypeTap(constant(label(v)))
+      constant(probe(v))
 
     def liftType(t: Type[Nothing]): One -⚬ Tp =
       NonAbstractType.lift(t)(Tp)
