@@ -278,15 +278,6 @@ class PropagatorTests extends ScalatestStarterTestSuite {
         assertEquals(label.value, expectedLabel)
       }
 
-    def assertLabelEquals(using exn: kit.bridge.Execution)(
-      l: exn.OutPort[pg.Label],
-      expectedValue: Int,
-    )(using SourcePos): Outcome[Unit] =
-      for {
-        label <- l.append(pg.unwrapLabel).expectVal
-        u <- assertEquals(label.value, expectedValue)
-      } yield u
-
     List(
       "newAbstractType" -> TestCase
         .interactWith {

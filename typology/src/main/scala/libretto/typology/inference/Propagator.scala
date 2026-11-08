@@ -23,7 +23,6 @@ trait Propagator[F[_], T, V] {
   def close: Tp -⚬ Done
 
   def label(v: V): One -⚬ Label
-  def unwrapLabel: Label -⚬ Val[V]
   def abstractTypeTap: Label -⚬ (Tp |*| Val[T])
 
   trait Nested {
@@ -642,9 +641,6 @@ private[inference] class PropagatorImpl[
 
   override def label(v: V): One -⚬ Label =
     labels.create(v)
-
-  override val unwrapLabel: Label -⚬ Val[V] =
-    labels.unwrapOriginal
 
   override lazy val nested: Nested = {
     val nl = labels.nested
