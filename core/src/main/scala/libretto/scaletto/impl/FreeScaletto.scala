@@ -215,6 +215,9 @@ object FreeScaletto extends Scaletto {
   override def invoke[A, B]: (Sub[A, B] |*| A) -⚬ B =
     Regular(InvokeSub())
 
+  override def subAndThen[A, B, C]: (Sub[A, B] |*| Sub[B, C]) -⚬ Sub[A, C] =
+    Regular(SubAndThen())
+
   override def comonoidSub[A, B]: Comonoid[Sub[A, B]] =
     new Comonoid[Sub[A, B]]:
       override def counit: Sub[A, B] -⚬ One = -⚬.ignoreSub

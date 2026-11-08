@@ -2,7 +2,7 @@ package libretto.scaletto.impl.futurebased
 
 import libretto.exec.Execution
 import libretto.exec.Executor.CancellationReason
-import libretto.lambda.EnumModule
+import libretto.lambda.{EnumModule, UnhandledCase}
 import libretto.lambda.Items1Named.Member
 import libretto.lambda.util.SourcePos
 import libretto.scaletto.impl.{-⚬, Blueprint, Fun, FreeScaletto, ScalaFunction, bug}
@@ -713,6 +713,9 @@ private class ExecutionImpl(
             f.splitCapture,
             rc,
           )
+
+        case Fun.SubAndThen() =>
+          UnhandledCase.raise(s"SubAndThen")
 
         case _: Fun.Pack[f] =>
           Pack[f](this: Frontier[f[Rec[f]]])

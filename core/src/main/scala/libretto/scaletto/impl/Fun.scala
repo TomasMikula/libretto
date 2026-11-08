@@ -131,6 +131,7 @@ object Fun {
   case class InvokeSub[A, B]() extends Leaf[Sub[A, B] |*| A, B]
   case class IgnoreSub[A, B]() extends Leaf[Sub[A, B], One]
   case class DupSub[A, B]() extends Leaf[Sub[A, B], Sub[A, B] |*| Sub[A, B]]
+  case class SubAndThen[A, B, C]() extends Leaf[Sub[A, B] |*| Sub[B, C], Sub[A, C]]
   case class Pack[F[_]]() extends Leaf[F[Rec[F]], Rec[F]]
   case class Unpack[F[_]]() extends Leaf[Rec[F], F[Rec[F]]]
   case class RacePair() extends Leaf[Ping |*| Ping, One |+| One]

@@ -562,6 +562,8 @@ trait Puro {
   def subroutine[A, B](f: A -⚬ B)(using SourcePos, LambdaContext): $[Sub[A, B]] =
     constant(sub(f))
 
+  def subAndThen[A, B, C]: (Sub[A, B] |*| Sub[B, C]) -⚬ Sub[A, C]
+
   /** Hides one level of a recursive type definition. */
   def pack[F[_]]: F[Rec[F]] -⚬ Rec[F]
 
@@ -882,6 +884,13 @@ trait Puro {
       ctx: LambdaContext,
     ): $[B] =
       $.app(f, a)(pos)
+
+    @targetName("homThenFun")
+    def >[C](g: B -⚬ C)(using
+      pos: SourcePos,
+      ctx: LambdaContext,
+    ): $[A =⚬ C] =
+      λ.closure { a => g(f(a)) }
   }
 
   extension [B](expr: $[-[B]]) {
@@ -968,6 +977,10 @@ trait Puro {
     @targetName("applySub")
     def apply(using pos: SourcePos, ctx: LambdaContext)(a: $[A]): $[B] =
       invoke(f |*| a)
+
+    @targetName("subThenFun")
+    def >[C](using pos: SourcePos, ctx: LambdaContext)(g: B -⚬ C): $[Sub[A, C]] =
+      subAndThen(f |*| subroutine(g))
   }
 
   extension (d: $[Done]) {
