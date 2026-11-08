@@ -38,24 +38,32 @@ trait Propagator[F[_], T, V] {
 
 object Propagator {
 
-  def instance[F[_], T, V](tparam: V => T)(using TypeOps[F, T, V], Ordering[V]): Propagator[F, T, V] =
+  def instance[F[_], T, V](
+    tparam: V => T,
+    typeMismatch: (T, T) => T,
+    forbiddenSelfRef: V => T,
+  )(using TypeOps[F, T], Ordering[V]): Propagator[F, T, V] =
     val labels = Labels[V]
     PropagatorImpl[F, T, labels.Label, V](
       labels,
-      summon[TypeOps[F, T, V]],
+      summon[TypeOps[F, T]],
       splitTypeParam = labels.split,
       typeParamLink = labels.split,
       outputTypeParam = labels.unwrapOriginal > mapVal(tparam),
+      typeMismatch = typeMismatch,
+      forbiddenSelfRef = labels.unwrapOriginal > mapVal(forbiddenSelfRef),
     )
 }
 
 private[inference] object PropagatorImpl {
   def apply[F[_], T, P, V](
     labels: Labels[V],
-    F: TypeOps[F, T, V],
+    F: TypeOps[F, T],
     splitTypeParam: P -⚬ (P |*| P),
     typeParamLink: labels.Label -⚬ (P |*| P),
     outputTypeParam: P -⚬ Val[T],
+    typeMismatch: (T, T) => T,
+    forbiddenSelfRef: labels.Label -⚬ Val[T],
   )(using
     Junction.Positive[P],
   ): PropagatorImpl[F, T, P, V, labels.type] =
@@ -65,6 +73,8 @@ private[inference] object PropagatorImpl {
       splitTypeParam,
       typeParamLink,
       outputTypeParam,
+      typeMismatch,
+      forbiddenSelfRef,
     )
 }
 
@@ -76,10 +86,12 @@ private[inference] class PropagatorImpl[
   Lbls <: Labels[V],
 ](
   val labels: Lbls,
-  F: TypeOps[F, T, V],
+  F: TypeOps[F, T],
   splitTypeParam: P -⚬ (P |*| P),
   typeParamLink: labels.Label -⚬ (P |*| P),
   outputTypeParam: P -⚬ Val[T],
+  typeMismatch: (T, T) => T,
+  forbiddenSelfRef: labels.Label -⚬ Val[T],
 )(using
   Junction.Positive[P],
 ) extends Propagator[F, T, V] { self =>
@@ -89,6 +101,8 @@ private[inference] class PropagatorImpl[
   private type TypeOutletF[X] = OneOf
     [ "TypeFormer" :: F[X]
     | "Abstract"   :: P
+    | "TypeMismatch" :: (F[X] |*| F[X])
+    | "ForbiddenSelfRef" :: Label
     ]
 
   override opaque type TypeOutlet = Rec[TypeOutletF]
@@ -154,6 +168,8 @@ private[inference] class PropagatorImpl[
   private type TpF[Tp] = OneOf
     [ "TypeFormer" :: F[Tp]
     | "TypeBroker" :: Negotiation[Tp]
+    | "TypeMismatch" :: (F[Tp] |*| F[Tp])
+    | "ForbiddenSelfRef" :: Label
     ]
 
   override opaque type Tp = Rec[TpF]
@@ -163,6 +179,8 @@ private[inference] class PropagatorImpl[
 
   private val TypeFormer = OneOf.extractorOf(tpPartitioning)("TypeFormer")
   private val TypeBroker = OneOf.extractorOf(tpPartitioning)("TypeBroker")
+  private val TypeMismatch = OneOf.extractorOf(tpPartitioning)("TypeMismatch")
+  private val ForbiddenSelfRef = OneOf.extractorOf(tpPartitioning)("ForbiddenSelfRef")
 
   private val refinementRequest: (Label |*| Refinement.Request[Tp]) -⚬ Tp =
     sharedCode {
@@ -195,10 +213,9 @@ private[inference] class PropagatorImpl[
           switch(t)
             .is { case TypeBroker(Negotiation.Request(lbl |*| req)) =>
               switch( labels.testEqual(lbl0 |*| lbl) )
-                .is { case InL(l) => // forbidden label found
-                  val +(v) = labels.unwrapOriginal(l)
-                  val t1 = TypeFormer(F.forbiddenSelfReference(v))
-                  val t2 = TypeFormer(F.forbiddenSelfReference(v))
+                .is { case InL(+(l)) => // forbidden label found
+                  val t1 = ForbiddenSelfRef(l)
+                  val t2 = ForbiddenSelfRef(l)
                   returning(t1, req grant t2)
                 }
                 .is { case InR(lbl0 |*| lbl) =>
@@ -210,7 +227,7 @@ private[inference] class PropagatorImpl[
               switch( labels.testEqual(lbl0 |*| lbl) )
                 .is { case InL(l) => // forbidden label found
                   returning(
-                    TypeFormer(F.forbiddenSelfReference(labels.unwrapOriginal(l))),
+                    ForbiddenSelfRef(l),
                     hackyDiscard(close(t)),
                   )
                 }
@@ -221,6 +238,12 @@ private[inference] class PropagatorImpl[
             }
             .is { case TypeFormer(ft) =>
               TypeFormer(F.mapWith[Label, Tp, Tp](self)(lbl0 |*| ft))
+            }
+            .is { case TypeMismatch(ft |*| fu) =>
+              TypeMismatch(ft.internalWaitFor(labels.neglect(lbl0)) |*| fu)
+            }
+            .is { case ForbiddenSelfRef(lbl) =>
+              ForbiddenSelfRef(lbl waitFor labels.neglect(lbl0))
             }
             .end
         }
@@ -268,7 +291,16 @@ private[inference] class PropagatorImpl[
               .is { case TypeBroker(a) |*| TypeBroker(b) => mergeNegotiations(merge, splitOpt)(a, b) }
               .is { case TypeBroker(a) |*| TypeFormer(b) => mergeConcreteAbstract(merge, splitOpt)(b, a) }
               .is { case TypeFormer(a) |*| TypeBroker(b) => mergeConcreteAbstract(merge, splitOpt)(a, b) }
-              .is { case TypeFormer(a) |*| TypeFormer(b) => TypeFormer(F.merge(self)(a |*| b)) }
+              .is { case TypeFormer(a) |*| TypeFormer(b) =>
+                switch(F.merge(self)(a |*| b))
+                  .is { case InR(c) => TypeFormer(c) }
+                  .is { case InL(a |*| b) => TypeMismatch(a |*| b) }
+                  .end
+              }
+              .is { case ForbiddenSelfRef(lbl) |*| b => ForbiddenSelfRef(lbl waitFor close(b)) }
+              .is { case a |*| ForbiddenSelfRef(lbl) => ForbiddenSelfRef(lbl waitFor close(a)) }
+              .is { case TypeMismatch(x |*| y) |*| b => TypeMismatch(x.internalWaitFor(close(b)) |*| y) }
+              .is { case a |*| TypeMismatch(x |*| y) => TypeMismatch(x.internalWaitFor(close(a)) |*| y) }
               .end
           }
         }
@@ -442,6 +474,14 @@ private[inference] class PropagatorImpl[
               val ft1 |*| ft2 = F.split(self)(ft)
               TypeFormer(ft1) |*| TypeFormer(ft2)
             }
+            .is { case TypeMismatch(ft |*| fu) =>
+              val ft1 |*| ft2 = F.split(self)(ft)
+              val fu1 |*| fu2 = F.split(self)(fu)
+              TypeMismatch(ft1 |*| fu1) |*| TypeMismatch(ft2 |*| fu2)
+            }
+            .is { case ForbiddenSelfRef(+(lbl)) =>
+              ForbiddenSelfRef(lbl) |*| ForbiddenSelfRef(lbl)
+            }
             .end
         }
       }
@@ -502,6 +542,8 @@ private[inference] class PropagatorImpl[
             .is { case TypeBroker(Request(lbl |*| req))   => refinementRequest(lbl.waitFor(d) |*| req) }
             .is { case TypeBroker(Preliminary(lbl |*| t)) => preliminary(lbl |*| self(d |*| t)) }
             .is { case TypeFormer(ft)                     => TypeFormer(F.awaitPosFst(self)(d |*| ft)) }
+            .is { case TypeMismatch(a |*| b)              => TypeMismatch(F.awaitPosFst(self)(d |*| a) |*| b) }
+            .is { case ForbiddenSelfRef(lbl)              => ForbiddenSelfRef(lbl waitFor d) }
             .end
         }
       }
@@ -510,6 +552,11 @@ private[inference] class PropagatorImpl[
   extension (t: $[Tp]) {
     private infix def absorbLabel(lbl: $[Label])(using SourcePos, LambdaContext): $[Tp] =
       internalAwaitPosFst(labels.neglect(lbl) |*| t)
+  }
+
+  extension (ft: $[F[Tp]]) {
+    private infix def internalWaitFor(d: $[Done])(using SourcePos, LambdaContext): $[F[Tp]] =
+      F.awaitPosFst(constant(sub(internalAwaitPosFst)))(d |*| ft)
   }
 
   override lazy val abstractTypeTap: Label -⚬ (Tp |*| Val[T]) =
@@ -584,6 +631,8 @@ private[inference] class PropagatorImpl[
               join(labels.neglect(lbl) |*| self(t))
             }
             .is { case TypeFormer(ft) => F.close(self)(ft) }
+            .is { case TypeMismatch(ft |*| fu) => join(F.close(self)(ft) |*| F.close(self)(fu)) }
+            .is { case ForbiddenSelfRef(lbl) => labels.neglect(lbl) }
             .end
         }
       }
@@ -653,6 +702,8 @@ private[inference] class PropagatorImpl[
           splitQ,
           qLink,
           outputQ,
+          typeMismatch,
+          nl.lower > forbiddenSelfRef,
         )(using
           Junction.Positive.byFst,
         )
@@ -674,6 +725,12 @@ private[inference] class PropagatorImpl[
               .is { case propagator.TypeOutlet.TypeFormer(ft) =>
                 TypeFormer(F.map(self)(ft))
               }
+              .is { case propagator.TypeOutlet.TypeMismatch(ft |*| fu) =>
+                TypeMismatch(F.map(self)(ft) |*| F.map(self)(fu))
+              }
+              .is { case propagator.TypeOutlet.ForbiddenSelfRef(lbl) =>
+                ForbiddenSelfRef(nl.lower(lbl))
+              }
               .end
           }
         }
@@ -693,6 +750,8 @@ private[inference] class PropagatorImpl[
           .is { case TypeBroker(Request(lbl |*| req))   => req.decline waitFor labels.neglect(lbl) }
           .is { case TypeBroker(Preliminary(lbl |*| t)) => self(t absorbLabel lbl) }
           .is { case TypeFormer(ft)                     => TypeOutlet.TypeFormer(F.map(self)(ft)) }
+          .is { case TypeMismatch(ft |*| fu)            => TypeOutlet.TypeMismatch(F.map(self)(ft) |*| F.map(self)(fu)) }
+          .is { case ForbiddenSelfRef(lbl)              => TypeOutlet.ForbiddenSelfRef(lbl) }
           .end
       }
     }
@@ -701,8 +760,8 @@ private[inference] class PropagatorImpl[
     sharedCode {
       λ { t =>
         switch(t)
-          .is { case TypeOutlet.Abstract(p)    => injectR(TypeOutlet.Abstract(p)) }
           .is { case TypeOutlet.TypeFormer(ft) => injectL(ft) }
+          .is { case t                         => injectR(t) }
           .end
       }
     }
@@ -713,6 +772,10 @@ private[inference] class PropagatorImpl[
         { switch(_)
           .is { case TypeOutlet.Abstract(p) => outputTypeParam(p) }
           .is { case TypeOutlet.TypeFormer(t) => F.output(self)(t) }
+          .is { case TypeOutlet.TypeMismatch(t |*| u) =>
+            (F.output(self)(t) ** F.output(self)(u)) |> mapVal(typeMismatch.tupled)
+          }
+          .is { case TypeOutlet.ForbiddenSelfRef(lbl) => forbiddenSelfRef(lbl) }
           .end
         }
       }
@@ -724,6 +787,8 @@ private[inference] class PropagatorImpl[
 
     val TypeFormer = OneOf.extractorOf(partitioning)("TypeFormer")
     val Abstract   = OneOf.extractorOf(partitioning)("Abstract")
+    val TypeMismatch = OneOf.extractorOf(partitioning)("TypeMismatch")
+    val ForbiddenSelfRef = OneOf.extractorOf(partitioning)("ForbiddenSelfRef")
 
     val split: TypeOutlet -⚬ (TypeOutlet |*| TypeOutlet) =
       sharedCode {
@@ -738,6 +803,14 @@ private[inference] class PropagatorImpl[
                 val ft1 |*| ft2 = F.split(self)(ft)
                 TypeFormer(ft1) |*| TypeFormer(ft2)
               }
+              .is { case TypeMismatch(ft |*| fu) =>
+                val ft1 |*| ft2 = F.split(self)(ft)
+                val fu1 |*| fu2 = F.split(self)(fu)
+                TypeMismatch(ft1 |*| fu1) |*| TypeMismatch(ft2 |*| fu2)
+              }
+              .is { case ForbiddenSelfRef(+(lbl)) =>
+                ForbiddenSelfRef(lbl) |*| ForbiddenSelfRef(lbl)
+              }
               .end
           }
         }
@@ -749,6 +822,8 @@ private[inference] class PropagatorImpl[
           { switch(_)
             .is { case Abstract(p)   => neglect(outputTypeParam(p)) }
             .is { case TypeFormer(t) => F.close(self)(t) }
+            .is { case TypeMismatch(t |*| u) => join(F.close(self)(t) |*| F.close(self)(u)) }
+            .is { case ForbiddenSelfRef(lbl) => labels.neglect(lbl) }
             .end
           }
         }
@@ -761,6 +836,8 @@ private[inference] class PropagatorImpl[
             switch(t)
               .is { case Abstract(p)    => Abstract(p waitFor d) }
               .is { case TypeFormer(ft) => TypeFormer(F.awaitPosFst(self)(d |*| ft)) }
+              .is { case TypeMismatch(ft |*| fu) => TypeMismatch(F.awaitPosFst(self)(d |*| ft) |*| fu) }
+              .is { case ForbiddenSelfRef(lbl) => ForbiddenSelfRef(lbl waitFor d) }
               .end
           }
         }

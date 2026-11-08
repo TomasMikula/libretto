@@ -139,9 +139,8 @@ private[typeinfer] type FixOrPFix[T] = OneOf
   | "pfix" :: (Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T])
   ]
 
-private[typeinfer] type NonAbstractTypeF[V, T, X] = OneOf
-  [ "error" :: NonAbstractType.TypeError[V, X]
-  | "unit" ::  Done
+private[typeinfer] type NonAbstractType[T] = OneOf
+  [ "unit" ::  Done
   | "int" :: Done
   | "string" :: Done
   | "recType" :: FixOrPFix[T]
@@ -150,57 +149,46 @@ private[typeinfer] type NonAbstractTypeF[V, T, X] = OneOf
   | "pair" :: (T |*| T)
   ]
 
-private[typeinfer] type NonAbstractType[V, T] = Rec[NonAbstractTypeF[V, T, _]]
-
 private[typeinfer] object NonAbstractType {
-  type TypeError[V, X] = OneOf
-    [ "mismatch" :: (X |*| X)
-    | "selfRef" :: Val[V] // forbidden self-reference
-    ]
-
-  private def pack[V, T]: NonAbstractTypeF[V, T, NonAbstractType[V, T]] -⚬ NonAbstractType[V, T] =
-    dsl.pack
-
-  private def unpack[V, T]: NonAbstractType[V, T] -⚬ NonAbstractTypeF[V, T, NonAbstractType[V, T]] =
-    dsl.unpack
+  type Mismatch[T] = NonAbstractType[T] |*| NonAbstractType[T]
 
   private def inject[V, T](using
-    u: Unapply[NonAbstractTypeF[V, T, NonAbstractType[V, T]], OneOf],
+    u: Unapply[NonAbstractType[T], OneOf],
   )(
     label: String,
   )(using
     i: OneOf.IsCaseOf[label.type, u.A]
-  ): i.Type -⚬ NonAbstractTypeF[V, T, NonAbstractType[V, T]] =
+  ): i.Type -⚬ NonAbstractType[T] =
     OneOf
       .inject(label)
       .to(using u.ev.flip)
 
-  private def partition[V, T](using
-    u: Unapply[NonAbstractTypeF[V, T, NonAbstractType[V, T]], OneOf],
+  private def partition[T](using
+    u: Unapply[NonAbstractType[T], OneOf],
     cs: OneOf.CaseList[u.A],
   ): OneOf.Partitioning[u.A] =
-    OneOf.partition[NonAbstractTypeF[V, T, NonAbstractType[V, T]]]
+    OneOf.partition[NonAbstractType[T]]
 
-  def Pair[V, T]: Extractor[-⚬, |*|, NonAbstractType[V, T], T |*| T] =
-    partition[V, T]["pair"].afterUnpack
+  def Pair[T]: Extractor[-⚬, |*|, NonAbstractType[T], T |*| T] =
+    partition[T]["pair"]
 
-  def Either[V, T]: Extractor[-⚬, |*|, NonAbstractType[V, T], T |*| T] =
-    partition[V, T]["either"].afterUnpack
+  def Either[T]: Extractor[-⚬, |*|, NonAbstractType[T], T |*| T] =
+    partition[T]["either"]
 
-  def RecCall[V, T]: Extractor[-⚬, |*|, NonAbstractType[V, T], T |*| T] =
-    partition[V, T]["recCall"].afterUnpack
+  def RecCall[T]: Extractor[-⚬, |*|, NonAbstractType[T], T |*| T] =
+    partition[T]["recCall"]
 
-  def fix[V, T]: Val[TypeConstructor.Fix[Nothing, ?]] -⚬ NonAbstractType[V, T] =
+  def fix[T]: Val[TypeConstructor.Fix[Nothing, ?]] -⚬ NonAbstractType[T] =
     RecType.reinject ∘ Fix.reinject
 
-  def pfixs[V, T]: (Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T]) -⚬ NonAbstractType[V, T] =
+  def pfixs[T]: (Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T]) -⚬ NonAbstractType[T] =
     RecType.reinject ∘ PFix.reinject
 
-  def pfix[V, T]: (Val[TypeConstructor.PFix[Nothing, ●, ?]] |*| T) -⚬ NonAbstractType[V, T] =
+  def pfix[T]: (Val[TypeConstructor.PFix[Nothing, ●, ?]] |*| T) -⚬ NonAbstractType[T] =
     pfixs ∘ par(mapVal(p => p), Types.SingleType[T].reinject)
 
-  def RecType[V, T]: Extractor[-⚬, |*|, NonAbstractType[V, T], FixOrPFix[T]] =
-    partition[V, T]["recType"].afterUnpack
+  def RecType[T]: Extractor[-⚬, |*|, NonAbstractType[T], FixOrPFix[T]] =
+    partition[T]["recType"]
 
   def Fix[T]: Extractor[-⚬, |*|, FixOrPFix[T], Val[TypeConstructor.Fix[Nothing, ?]]] =
     OneOf.partition[FixOrPFix[T]]["fix"]
@@ -208,34 +196,19 @@ private[typeinfer] object NonAbstractType {
   def PFix[T]: Extractor[-⚬, |*|, FixOrPFix[T], Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T]] =
     OneOf.partition[FixOrPFix[T]]["pfix"]
 
-  def String[V, T]: Extractor[-⚬, |*|, NonAbstractType[V, T], Done] =
-    partition[V, T]["string"].afterUnpack
+  def String[T]: Extractor[-⚬, |*|, NonAbstractType[T], Done] =
+    partition[T]["string"]
 
-  def Int[V, T]: Extractor[-⚬, |*|, NonAbstractType[V, T], Done] =
-    partition[V, T]["int"].afterUnpack
+  def Int[T]: Extractor[-⚬, |*|, NonAbstractType[T], Done] =
+    partition[T]["int"]
 
-  def Unit[V, T]: Extractor[-⚬, |*|, NonAbstractType[V, T], Done] =
-    partition[V, T]["unit"].afterUnpack
-
-  def forbiddenSelfReference[V, T]: Val[V] -⚬ NonAbstractType[V, T] =
-     Error.reinject ∘ ForbiddenSelfRef.reinject
-
-  def mismatch[V, T]: (NonAbstractType[V, T] |*| NonAbstractType[V, T]) -⚬ NonAbstractType[V, T] =
-    Error.reinject ∘ TypeMismatch.reinject
-
-  def Error[V, T]: Extractor[-⚬, |*|, NonAbstractType[V, T], TypeError[V, NonAbstractType[V, T]]] =
-    partition[V, T]["error"].afterUnpack
-
-  def TypeMismatch[V, T]: Extractor[-⚬, |*|, TypeError[V, NonAbstractType[V, T]], NonAbstractType[V, T] |*| NonAbstractType[V, T]] =
-    OneOf.partition[TypeError[V, NonAbstractType[V, T]]]["mismatch"]
-
-  def ForbiddenSelfRef[V, T]: Extractor[-⚬, |*|, TypeError[V, NonAbstractType[V, T]], Val[V]] =
-    OneOf.partition[TypeError[V, NonAbstractType[V, T]]]["selfRef"]
+  def Unit[T]: Extractor[-⚬, |*|, NonAbstractType[T], Done] =
+    partition[T]["unit"]
 
   def lift[T](
     t: Type[Nothing],
   )(
-    inject: NonAbstractType[Nothing, T] -⚬ T,
+    inject: NonAbstractType[T] -⚬ T,
   ): One -⚬ T = {
     import libretto.typology.toylang.types.{TypeConstructor as TC}
 
@@ -249,7 +222,7 @@ private[typeinfer] object NonAbstractType {
       .get(Map_○, Map_●)
   }
 
-  def isPair[V, T]: NonAbstractType[V, T] -⚬ (NonAbstractType[V, T] |+| (T |*| T)) =
+  def isPair[T]: NonAbstractType[T] -⚬ (NonAbstractType[T] |+| (T |*| T)) =
     λ { t =>
       switch(t)
         .is { case Pair(r |*| s) => injectR(r |*| s) }
@@ -257,7 +230,7 @@ private[typeinfer] object NonAbstractType {
         .end
     }
 
-  def isRecCall[V, T]: NonAbstractType[V, T] -⚬ (NonAbstractType[V, T] |+| (T |*| T)) =
+  def isRecCall[T]: NonAbstractType[T] -⚬ (NonAbstractType[T] |+| (T |*| T)) =
     λ { t =>
       switch(t)
         .is { case RecCall(r |*| s) => injectR(r |*| s) }
@@ -265,7 +238,7 @@ private[typeinfer] object NonAbstractType {
         .end
     }
 
-  def map[V, T, U]: Sub[T, U] -⚬ (NonAbstractType[V, T] =⚬ NonAbstractType[V, U]) =
+  def map[T, U]: Sub[T, U] -⚬ (NonAbstractType[T] =⚬ NonAbstractType[U]) =
     λ { case *(g) =>
       λ.closure.rec { self =>
         switch(_)
@@ -277,31 +250,13 @@ private[typeinfer] object NonAbstractType {
           .is { case String(d) => String(d) }
           .is { case Int(d) => Int(d) }
           .is { case Unit(d) => Unit(d) }
-          .is { case Error(TypeMismatch(x |*| y)) => mismatch(self(x) |*| self(y)) }
-          .is { case Error(ForbiddenSelfRef(v)) => forbiddenSelfReference(v) }
           .end
       }
     }
 
-  def vmap[V, W, T](f: V => W): NonAbstractType[V, T] -⚬ NonAbstractType[W, T] =
-    λ.rec { self =>
-      switch(_)
-        .is { case Pair(r |*| s) => Pair(r |*| s) }
-        .is { case Either(r |*| s) => Either(r |*| s) }
-        .is { case RecCall(r |*| s) => RecCall(r |*| s) }
-        .is { case RecType(Fix(g)) => fix(g) }
-        .is { case RecType(PFix(g |*| x)) => pfixs(g |*| x) }
-        .is { case String(d) => String(d) }
-        .is { case Int(d) => Int(d) }
-        .is { case Unit(d) => Unit(d) }
-        .is { case Error(TypeMismatch(x |*| y)) => mismatch(self(x) |*| self(y)) }
-        .is { case Error(ForbiddenSelfRef(v)) => forbiddenSelfReference(mapVal(f)(v)) }
-        .end
-    }
-
-  def mapWith[V, X, A, B](using
+  def mapWith[X, A, B](using
     X: CloseableCosemigroup[X],
-  ): Sub[X |*| A, B] -⚬ ((X |*| NonAbstractType[V, A]) =⚬ NonAbstractType[V, B]) =
+  ): Sub[X |*| A, B] -⚬ ((X |*| NonAbstractType[A]) =⚬ NonAbstractType[B]) =
     λ { case *(g) =>
       λ.closure.rec { self =>
         { case +(x) |*| t =>
@@ -314,16 +269,14 @@ private[typeinfer] object NonAbstractType {
             .is { case String(d) => String(d waitFor X.close(x)) }
             .is { case Int(d) => Int(d waitFor X.close(x)) }
             .is { case Unit(d) => Unit(d waitFor X.close(x)) }
-            .is { case Error(TypeMismatch(y |*| z)) => mismatch(self(x |*| y) |*| self(x |*| z)) }
-            .is { case Error(ForbiddenSelfRef(v)) => forbiddenSelfReference(v waitFor X.close(x)) }
             .end
         }
       }
     }
 
-  def splitMap[V, T, Y, Z]: (
+  def splitMap[T, Y, Z]: (
     Sub[T, Y |*| Z],
-  ) -⚬ (NonAbstractType[V, T] =⚬ (NonAbstractType[V, Y] |*| NonAbstractType[V, Z])) =
+  ) -⚬ (NonAbstractType[T] =⚬ (NonAbstractType[Y] |*| NonAbstractType[Z])) =
     λ { case *(f) => λ.closure.rec { self => t =>
       switch(t)
         .is { case Pair(r |*| s) =>
@@ -349,30 +302,22 @@ private[typeinfer] object NonAbstractType {
         .is { case String(+(t)) => String(t) |*| String(t) }
         .is { case Int(+(t)) => Int(t) |*| Int(t) }
         .is { case Unit(+(t)) => Unit(t) |*| Unit(t) }
-        .is { case Error(ForbiddenSelfRef(+(v))) =>
-          forbiddenSelfReference(v) |*| forbiddenSelfReference(v)
-        }
-        .is { case Error(TypeMismatch(x1 |*| x2)) =>
-          val y1 |*| z1 = self(x1)
-          val y2 |*| z2 = self(x2)
-          mismatch(y1 |*| y2) |*| mismatch(z1 |*| z2)
-        }
         .end
     }}
 
-  def split[V, T]: (
+  def split[T]: (
     Sub[T, T |*| T],
-  ) -⚬ (NonAbstractType[V, T] =⚬ (NonAbstractType[V, T] |*| NonAbstractType[V, T])) =
-    splitMap[V, T, T, T]
+  ) -⚬ (NonAbstractType[T] =⚬ (NonAbstractType[T] |*| NonAbstractType[T])) =
+    splitMap[T, T, T]
 
   def merge[V, T]: (
     Sub[T |*| T, T],
-  ) -⚬ ((NonAbstractType[V, T] |*| NonAbstractType[V, T]) =⚬ NonAbstractType[V, T]) =
+  ) -⚬ ((NonAbstractType[T] |*| NonAbstractType[T]) =⚬ (Mismatch[T] |+| NonAbstractType[T])) =
     λ { case *(g) => λ.closure { case a |*| b =>
       switch(a |*| b)
-        .is { case Pair(a1 |*| a2) |*| Pair(b1 |*| b2) => Pair(g(a1 |*| b1) |*| g(a2 |*| b2)) }
-        .is { case Either(p |*| q) |*| Either(r |*| s) => Either(g(p |*| r) |*| g(q |*| s)) }
-        .is { case RecCall(p |*| q) |*| RecCall(r |*| s) => RecCall(g(p |*| r) |*| g(q |*| s)) }
+        .is { case Pair(a1 |*| a2) |*| Pair(b1 |*| b2) => Pair(g(a1 |*| b1) |*| g(a2 |*| b2)) |> injectR }
+        .is { case Either(p |*| q) |*| Either(r |*| s) => Either(g(p |*| r) |*| g(q |*| s)) |> injectR }
+        .is { case RecCall(p |*| q) |*| RecCall(r |*| s) => RecCall(g(p |*| r) |*| g(q |*| s)) |> injectR }
         .is { case RecType(Fix(f)) |*| RecType(Fix(g)) =>
           val fg =
             (f ** g) |> mapVal { case (f, g) =>
@@ -380,8 +325,8 @@ private[typeinfer] object NonAbstractType {
               else        Right((f, g))
             } |> liftEither
           switch(fg)
-            .is { case InL(f)  => fix(f) }
-            .is { case InR(fg) => mismatch(fg |> liftPair > par(fix, fix)) }
+            .is { case InL(f)  => fix(f) |> injectR }
+            .is { case InR(fg) => injectL(fg |> liftPair > par(fix, fix)) }
             .end
         }
         .is { case RecType(PFix(f |*| x)) |*| RecType(PFix(h |*| y)) =>
@@ -391,24 +336,21 @@ private[typeinfer] object NonAbstractType {
               else        Right((f, h))
             } |> liftEither
           switch(fh)
-            .is { case InL(f)  => pfixs(f |*| Types.merge(g)(x |*| y)) }
+            .is { case InL(f)  => pfixs(f |*| Types.merge(g)(x |*| y)) |> injectR }
             .is { case InR(fh) => (fh |*| x |*| y) |> crashNow(s"TODO type mismatch (at ${summon[SourcePos]})") }
             .end
         }
-        .is { case String(x) |*| String(y) => String(join(x |*| y)) }
-        .is { case Int(x) |*| Int(y) => Int(join(x |*| y)) }
-        .is { case Unit(x) |*| Unit(y) => Unit(join(x |*| y)) }
-        .is { case Error(a) |*| Error(b) =>
-          mismatch(Error(a) |*| Error(b)) // TODO: support multiple error accumulation instead
-        }
-        .is { case a |*| b => mismatch(a |*| b) }
+        .is { case String(x) |*| String(y) => String(join(x |*| y)) |> injectR }
+        .is { case Int(x) |*| Int(y) => Int(join(x |*| y)) |> injectR }
+        .is { case Unit(x) |*| Unit(y) => Unit(join(x |*| y)) |> injectR }
+        .is { case a |*| b => injectL(a |*| b) }
         .end
     }}
 
   def output[V, T]: (
     /* outputElem: */ Sub[T, Val[Type[V]]] |*|
     /* selfRef:    */ Sub[Val[V], Val[Type[V]]]
-  ) -⚬ (NonAbstractType[V, T] =⚬ Val[Type[V]]) =
+  ) -⚬ (NonAbstractType[T] =⚬ Val[Type[V]]) =
     λ { case *(outputElem) |*| *(selfRef) =>
       λ.closure.rec { self =>
         { x =>
@@ -439,10 +381,6 @@ private[typeinfer] object NonAbstractType {
             .is { case String(x) => x |> constVal(Type.string) }
             .is { case Int(x) => x |> constVal(Type.int) }
             .is { case Unit(x) => x |> constVal(Type.unit) }
-            .is { case Error(ForbiddenSelfRef(v)) => selfRef(v) }
-            .is { case Error(TypeMismatch(x |*| y)) =>
-              (self(x) ** self(y)) |> mapVal { case (t, u) => Type.typeMismatch(t, u) }
-            }
             .end
         }
       }
@@ -451,7 +389,7 @@ private[typeinfer] object NonAbstractType {
   def close[V, T]: (
     /* closeElem: */ Sub[T, Done] |*|
     /* closeVar: */  Sub[Val[V], Done]
-  ) -⚬ (NonAbstractType[V, T] =⚬ Done) =
+  ) -⚬ (NonAbstractType[T] =⚬ Done) =
     λ { case *(closeElem) |*| *(closeVar) =>
       λ.closure.rec { self =>
         { t =>
@@ -464,8 +402,6 @@ private[typeinfer] object NonAbstractType {
             .is { case String(x) => x }
             .is { case Int(x) => x }
             .is { case Unit(x) => x }
-            .is { case Error(ForbiddenSelfRef(v)) => closeVar(v) }
-            .is { case Error(TypeMismatch(x |*| y)) => join(self(x) |*| self(y)) }
             .end
         }
       }
@@ -474,7 +410,7 @@ private[typeinfer] object NonAbstractType {
   def awaitPosFst[V, T]: (
     Sub[Done |*| T, T] |*|
     Sub[Done |*| Val[V], Val[V]]
-  ) -⚬ ((Done |*| NonAbstractType[V, T]) =⚬ NonAbstractType[V, T]) =
+  ) -⚬ ((Done |*| NonAbstractType[T]) =⚬ NonAbstractType[T]) =
     λ { case *(g) |*| *(h) =>
       λ.closure.rec { self =>
         { case d |*| t =>
@@ -487,15 +423,13 @@ private[typeinfer] object NonAbstractType {
             .is { case String(x) => String(join(d |*| x)) }
             .is { case Int(x) => Int(join(d |*| x)) }
             .is { case Unit(x) => Unit(join(d |*| x)) }
-            .is { case Error(ForbiddenSelfRef(v)) => forbiddenSelfReference(h(d |*| v)) }
-            .is { case Error(TypeMismatch(x |*| y)) => mismatch(self(d |*| x) |*| y) }
             .end
         }
       }
     }
 
   private class CompilationTarget[T](
-    lift: NonAbstractType[Nothing, T] -⚬ T,
+    lift: NonAbstractType[T] -⚬ T,
   ) {
     def toTypes[P, Q](pq: P as Q)(using p: KindN[P]): Q -⚬ Types[T] =
       pq match
@@ -608,37 +542,35 @@ private[typeinfer] object NonAbstractType {
       }
   }
 
-  given TypeOps[NonAbstractType[Label, _], Type[Label], Label] with {
-    override def map[A, B]: Sub[A, B] -⚬ (NonAbstractType[Label, A] =⚬ NonAbstractType[Label, B]) =
+  given TypeOps[NonAbstractType, Type[Label]] with {
+    override def map[A, B]: Sub[A, B] -⚬ (NonAbstractType[A] =⚬ NonAbstractType[B]) =
       NonAbstractType.map
 
     override def mapWith[X, A, B](using CloseableCosemigroup[X]): (
       Sub[X |*| A, B]
-    ) -⚬ ((X |*| NonAbstractType[Label, A]) =⚬ NonAbstractType[Label, B]) =
+    ) -⚬ ((X |*| NonAbstractType[A]) =⚬ NonAbstractType[B]) =
       NonAbstractType.mapWith
 
     override def merge[A]: (
       Sub[A |*| A, A]
-    ) -⚬ ((NonAbstractType[Label, A] |*| NonAbstractType[Label, A]) =⚬ NonAbstractType[Label, A]) =
+    ) -⚬ ((NonAbstractType[A] |*| NonAbstractType[A]) =⚬ (Mismatch[A] |+| NonAbstractType[A])) =
       NonAbstractType.merge
 
     override def split[A]: (
       Sub[A, A |*| A]
-    ) -⚬ (NonAbstractType[Label, A] =⚬ (NonAbstractType[Label, A] |*| NonAbstractType[Label, A])) =
+    ) -⚬ (NonAbstractType[A] =⚬ (NonAbstractType[A] |*| NonAbstractType[A])) =
       NonAbstractType.split
 
-    override def output[A]: Sub[A, Val[Type[Label]]] -⚬ (NonAbstractType[Label, A] =⚬ Val[Type[Label]]) =
+    override def output[A]: Sub[A, Val[Type[Label]]] -⚬ (NonAbstractType[A] =⚬ Val[Type[Label]]) =
       introSnd(sub(mapVal(Type.forbiddenSelfReference[Label](_)))) >
       NonAbstractType.output
 
-    override def close[A]: Sub[A, Done] -⚬ (NonAbstractType[Label, A] =⚬ Done) =
+    override def close[A]: Sub[A, Done] -⚬ (NonAbstractType[A] =⚬ Done) =
       introSnd(sub(neglect)) >
       NonAbstractType.close
 
-    override def forbiddenSelfReference[A]: Val[Label] -⚬ NonAbstractType[Label, A] =
-      NonAbstractType.forbiddenSelfReference
 
-    override def awaitPosFst[A]: Sub[Done |*| A, A] -⚬ ((Done |*| NonAbstractType[Label, A]) =⚬ NonAbstractType[Label, A]) =
+    override def awaitPosFst[A]: Sub[Done |*| A, A] -⚬ ((Done |*| NonAbstractType[A]) =⚬ NonAbstractType[A]) =
       introSnd(sub(summon[Junction.Positive[Val[Label]]].awaitPosFst)) >
       NonAbstractType.awaitPosFst
   }

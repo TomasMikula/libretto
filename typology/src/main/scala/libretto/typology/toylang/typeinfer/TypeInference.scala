@@ -15,9 +15,13 @@ object TypeInference {
       State(n => (n+1, Label(n)))
   }
 
-  private given pg: Propagator[NonAbstractType[Label, _], Type[Label], Label] =
+  private given pg: Propagator[NonAbstractType, Type[Label], Label] =
     import NonAbstractType.given
-    Propagator.instance[NonAbstractType[Label, _], Type[Label], Label](Type.abstractType)
+    Propagator.instance[NonAbstractType, Type[Label], Label](
+      Type.abstractType,
+      Type.typeMismatch(_, _),
+      Type.forbiddenSelfReference(_),
+    )
 
   {
     def go[F[_], T, L](i: Int, n: Int, pg: Propagator[F, T, L]): Unit =
@@ -67,7 +71,7 @@ object TypeInference {
   }
 
   def reconstructTypes[M[_], A, B](f: Fun[A, B])(using
-    pg: Propagator[NonAbstractType[Label, _], Type[Label], Label],
+    pg: Propagator[NonAbstractType, Type[Label], Label],
   )(using
     gen: VarGen[M, Label],
     M: Monad[M],
@@ -98,9 +102,7 @@ object TypeInference {
       pg.abstractTypeTap(constant(label(v)))
 
     def liftType(t: Type[Nothing]): One -⚬ Tp =
-      NonAbstractType.lift(t)(
-        NonAbstractType.vmap[Nothing, Label, Tp](identity) > Tp,
-      )
+      NonAbstractType.lift(t)(Tp)
 
     f match {
       case Fun.IdFun() =>

@@ -76,7 +76,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
         }
       }
 
-    given TypeOps[IType[Val[Label], _], Type, Label] with {
+    given TypeOps[IType[Val[Label], _], Type] with {
       type IT[A] = IType[Val[Label], A]
 
       private def selfRef[A]: Val[Label] -⚬ IT[A] =
@@ -109,30 +109,30 @@ class PropagatorTests extends ScalatestStarterTestSuite {
           }
         }
 
-      override def merge[A]: Sub[A |*| A, A] -⚬ ((IT[A] |*| IT[A]) =⚬ IT[A]) =
+      override def merge[A]: Sub[A |*| A, A] -⚬ ((IT[A] |*| IT[A]) =⚬ ((IT[A] |*| IT[A]) |+| IT[A])) =
         λ { case *(f) =>
           λ.closure { case a |*| b =>
             unpack(a) either {
-              case Right(xxx) => mismatch(selfRef(xxx) |*| b)
+              case Right(xxx) => injectL(selfRef(xxx) |*| b)
               case Left(a) => unpack(b) either {
-                case Right(yyy) => mismatch(pack(injectL(a)) |*| selfRef(yyy))
+                case Right(yyy) => injectL(pack(injectL(a)) |*| selfRef(yyy))
                 case Left(b) => a either {
-                  case Right(xxx) => mismatch(mismatch(xxx) |*| pack(injectL(b)))
+                  case Right(xxx) => injectL(mismatch(xxx) |*| pack(injectL(b)))
                   case Left(a) => a either {
                     case Left(a1 |*| a2) =>
                       b either {
-                        case Right(yyy) => mismatch(pair(a1 |*| a2) |*| mismatch(yyy))
+                        case Right(yyy) => injectL(pair(a1 |*| a2) |*| mismatch(yyy))
                         case Left(b) => b either {
-                          case Left(b1 |*| b2)  => pair(f(a1 |*| b1) |*| f(a2 |*| b2))
-                          case Right(bi |*| bo) => mismatch(pair(a1 |*| a2) |*| recCall(bi |*| bo))
+                          case Left(b1 |*| b2)  => injectR(pair(f(a1 |*| b1) |*| f(a2 |*| b2)))
+                          case Right(bi |*| bo) => injectL(pair(a1 |*| a2) |*| recCall(bi |*| bo))
                         }
                       }
                     case Right(ai |*| ao) =>
                       b either {
-                        case Right(yyy) => mismatch(recCall(ai |*| ao) |*| mismatch(yyy))
+                        case Right(yyy) => injectL(recCall(ai |*| ao) |*| mismatch(yyy))
                         case Left(b) => b either {
-                          case Left(b1 |*| b2)  => mismatch(recCall(ai |*| ao) |*| pair(b1 |*| b2))
-                          case Right(bi |*| bo) => recCall(f(ai |*| bi) |*| f(ao |*| bo))
+                          case Left(b1 |*| b2)  => injectL(recCall(ai |*| ao) |*| pair(b1 |*| b2))
+                          case Right(bi |*| bo) => injectR(recCall(f(ai |*| bi) |*| f(ao |*| bo)))
                         }
                       }
                   }
@@ -171,9 +171,6 @@ class PropagatorTests extends ScalatestStarterTestSuite {
             }
           }
         }
-
-      override def forbiddenSelfReference[A]: Val[Label] -⚬ IT[A] =
-        selfRef
 
       override def output[A]: Sub[A, Val[Type]] -⚬ (IT[A] =⚬ Val[Type]) =
         λ { case *(f) =>
@@ -226,7 +223,11 @@ class PropagatorTests extends ScalatestStarterTestSuite {
     import Outcome.{assertEquals, assertMatches, assertRight, failure, success}
 
     val pg =
-      libretto.typology.inference.Propagator.instance[IType[Val[Label], _], Type, Label](Type.Abstr(_))
+      Propagator.instance[IType[Val[Label], _], Type, Label](
+        Type.Abstr(_),
+        Type.Mismatch(_, _),
+        Type.ForbiddenSelfRef(_),
+      )
     import pg.{
       Tp,
       abstractTypeTap,
@@ -720,7 +721,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
           for {
             tu <- port.expectVal
             (t, u) = tu
-            _ <- assertMatches(t) { case Type.Mismatch(_, _) => }
+            _ <- assertMatches(t) { case Type.ForbiddenSelfRef(Label(1)) => }
             _ <- assertEquals(u, Type.Pair(Type.ForbiddenSelfRef(Label(1)), Type.ForbiddenSelfRef(Label(1))))
           } yield ()
         },
