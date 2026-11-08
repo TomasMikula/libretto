@@ -229,14 +229,15 @@ class PropagatorTests extends ScalatestStarterTestSuite {
         Type.ForbiddenSelfRef(_),
       )
     import pg.{
-      Tp,
+      Wire,
       close,
+      ctor,
       merge,
       nested,
       output,
       peek,
       split,
-      tap,
+      drain,
       write,
     }
 
@@ -247,13 +248,13 @@ class PropagatorTests extends ScalatestStarterTestSuite {
       def mkProbe(n: Int)(using
         SourcePos,
         LambdaContext,
-      ): $[pg.Tp |*| Val[Type]] =
+      ): $[pg.Wire |*| Val[Type]] =
         constant(pg.probe(Label(n)))
 
       def mkProbe2(n: Int)(using
         SourcePos,
         LambdaContext,
-      ): $[pg.Tp |*| Val[Type] |*| pg.Tp] =
+      ): $[pg.Wire |*| Val[Type] |*| pg.Wire] =
         mkProbe(n) |> λ { case t |*| o =>
           val t1 |*| t2 = pg.split(t)
           t1 |*| o |*| t2
@@ -587,7 +588,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
           λ { start =>
             val a |*| ta = pg.mkProbe(1)
             val b |*| tb = pg.mkProbe(2)
-            Tp(recCall(a |*| b))
+            ctor(recCall(a |*| b))
               |*| (ta |*| tb.waitFor(start))
           }
         }
@@ -595,7 +596,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
           val (t, ts) = port.unzip()
           val (ta, tb) = ts.unzip()
           for {
-            ab <- t.append(tap > peek).expectLeft
+            ab <- t.append(drain > peek).expectLeft
             ab <- ab.append(isRecCall).expectRight
             (a, b) = ab.unzip()
             ta1 <- a.append(write).expectVal
@@ -615,7 +616,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
             val a |*| ta = pg.mkProbe(1)
             val b |*| tb = pg.mkProbe(2)
             val a1 |*| a2 = split(a)
-            Tp(pair(Tp(recCall(a1 |*| b)) |*| a2))
+            ctor(pair(ctor(recCall(a1 |*| b)) |*| a2))
               |*| (ta |*| tb.waitFor(start))
           }
         }
@@ -623,7 +624,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
           val (t, ts)  = port.unzip()
           val (ta, tb) = ts.unzip()
           for {
-            fa <- t.append(tap > peek).expectLeft
+            fa <- t.append(drain > peek).expectLeft
             fa <- fa.append(isPair).expectRight
             (f, a2) = fa.unzip()
             ab <- f.append(peek).expectLeft
@@ -655,7 +656,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
             val b |*| tb = npg.mkProbe(2)
             val a1 |*| a2 = npg.split(a)
             val b1 |*| b2 = npg.split(b)
-            npg.Tp(pair(npg.Tp(recCall(a1 |*| b1)) |*| a2)) |*| b2
+            npg.ctor(pair(npg.ctor(recCall(a1 |*| b1)) |*| a2)) |*| b2
               |*| (ta |*| tb.waitFor(start))
           }
         }
@@ -664,7 +665,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
           val (fa, b2) = t.unzip()
           val (ta, tb) = ts.unzip()
           for {
-            fa <- fa.append(npg.tap > npg.peek).expectLeft
+            fa <- fa.append(npg.drain > npg.peek).expectLeft
             fa <- fa.append(isPair).expectRight
             (f, a2) = fa.unzip()
             f <- f.append(npg.peek).expectLeft
@@ -672,7 +673,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
             (a1, b1) = ab.unzip()
 
             a = (a1 zip a2).append(par(lower, lower) > merge)
-            b = (b1 zip b2.append(npg.tap)).append(par(lower, lower) > merge)
+            b = (b1 zip b2.append(npg.drain)).append(par(lower, lower) > merge)
 
             ta1 = a.append(output)
             tb1 = b.append(output)
@@ -695,7 +696,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
             val a |*| t = pg.mkProbe(1)
             val a1 |*| a2 = split(a)
             val a3 |*| a4 = split(a2)
-            val aa = Tp(pair(a3 |*| a4))
+            val aa = ctor(pair(a3 |*| a4))
             val u = merge(a1 |*| aa)
             (t ** output(u))
               .waitFor(d)

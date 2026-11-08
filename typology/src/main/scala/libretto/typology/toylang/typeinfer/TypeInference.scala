@@ -75,21 +75,21 @@ object TypeInference {
   )(using
     gen: VarGen[M, Label],
     M: Monad[M],
-  ): M[One -⚬ (pg.Tp |*| Val[TypedFun[A, B]] |*| pg.Tp)] = {
+  ): M[One -⚬ (pg.Wire |*| Val[TypedFun[A, B]] |*| pg.Wire)] = {
     import gen.newVar
     import NonAbstractType.{Either, Int, Pair, RecCall, String, Unit}
-    import pg.{Tp, merge, output, probe, split}
+    import pg.{Wire, ctor, merge, output, probe, split}
 
     val nested: pg.Nested = pg.nested
     import nested.{lower, propagator as npg, unnest}
 
-    def reconstructTypes[A, B](f: Fun[A, B]): M[One -⚬ (npg.Tp |*| Val[TypedFun[A, B]] |*| npg.Tp)] =
+    def reconstructTypes[A, B](f: Fun[A, B]): M[One -⚬ (npg.Wire |*| Val[TypedFun[A, B]] |*| npg.Wire)] =
       TypeInference.reconstructTypes(f)(using npg)
 
     def newAbstractType(v: Label)(using
       SourcePos,
       LambdaContext,
-    ): $[pg.Tp |*| Val[Type[Label]] |*| pg.Tp] =
+    ): $[pg.Wire |*| Val[Type[Label]] |*| pg.Wire] =
       constant(probe(v)) |> λ { case s |*| t =>
         val s1 |*| s2 = split(s)
         s1 |*| t |*| s2
@@ -98,11 +98,11 @@ object TypeInference {
     def newTypeParam(v: Label)(using
       SourcePos,
       LambdaContext,
-    ): $[pg.Tp |*| Val[Type[Label]]] =
+    ): $[pg.Wire |*| Val[Type[Label]]] =
       constant(probe(v))
 
-    def liftType(t: Type[Nothing]): One -⚬ Tp =
-      NonAbstractType.lift(t)(Tp)
+    def liftType(t: Type[Nothing]): One -⚬ Wire =
+      NonAbstractType.lift(t)(ctor)
 
     f match {
       case Fun.IdFun() =>
@@ -133,8 +133,8 @@ object TypeInference {
           λ { case *(one) =>
             val a1 |*| f1 |*| b1 = tf1(one)
             val a2 |*| f2 |*| b2 = tf2(one)
-            val a = npg.Tp(Pair(a1 |*| a2))
-            val b = npg.Tp(Pair(b1 |*| b2))
+            val a = npg.ctor(Pair(a1 |*| a2))
+            val b = npg.ctor(Pair(b1 |*| b2))
             val f = (f1 ** f2) |> mapVal { case (f1, f2) => TypedFun.par(f1, f2) }
             nested.unnest(a) |*| f |*| nested.unnest(b)
           }
@@ -149,8 +149,8 @@ object TypeInference {
             val b1 |*| tb |*| b2 = newAbstractType(b)
             val c1 |*| tc |*| c2 = newAbstractType(c)
             val f = (ta ** tb ** tc) |> mapVal { case ((a, b), c) => TypedFun.assocLR[a, b, c](a, b, c) }
-            val in  = Tp(Pair(Tp(Pair(a1 |*| b1)) |*| c1))
-            val out = Tp(Pair(a2 |*| Tp(Pair(b2 |*| c2))))
+            val in  = ctor(Pair(ctor(Pair(a1 |*| b1)) |*| c1))
+            val out = ctor(Pair(a2 |*| ctor(Pair(b2 |*| c2))))
             in |*| f |*| out
           }
         }
@@ -165,8 +165,8 @@ object TypeInference {
             val b1 |*| tb |*| b2 = newAbstractType(b)
             val c1 |*| tc |*| c2 = newAbstractType(c)
             val f = (ta ** tb ** tc) |> mapVal { case ((a, b), c) => TypedFun.assocRL[a, b, c](a, b, c) }
-            val in  = Tp(Pair(a1 |*| Tp(Pair(b1 |*| c1))))
-            val out = Tp(Pair(Tp(Pair(a2 |*| b2)) |*| c2))
+            val in  = ctor(Pair(a1 |*| ctor(Pair(b1 |*| c1))))
+            val out = ctor(Pair(ctor(Pair(a2 |*| b2)) |*| c2))
             in |*| f |*| out
           }
         }
@@ -179,8 +179,8 @@ object TypeInference {
             val a1 |*| ta |*| a2 = newAbstractType(a)
             val b1 |*| tb |*| b2 = newAbstractType(b)
             val f = (ta ** tb) |> mapVal { case (a, b) => TypedFun.swap[a, b](a, b) }
-            val in  = Tp(Pair(a1 |*| b1))
-            val out = Tp(Pair(b2 |*| a2))
+            val in  = ctor(Pair(a1 |*| b1))
+            val out = ctor(Pair(b2 |*| a2))
             in |*| f |*| out
           }
         }
@@ -192,7 +192,7 @@ object TypeInference {
           λ { case *(one) =>
             val a1 |*| f |*| b1 = tf(one)
             val a2 |*| g |*| b2 = tg(one)
-            val a = npg.Tp(Either(a1 |*| a2))
+            val a = npg.ctor(Either(a1 |*| a2))
             val b = npg.merge(b1 |*| b2)
             val h = (f ** g) |> mapVal { case (f, g) => TypedFun.either(f, g) }
             unnest(a) |*| h |*| unnest(b)
@@ -206,7 +206,7 @@ object TypeInference {
             val l1 |*| lt |*| l2 = newAbstractType(ll)
             val r  |*| rt        = newTypeParam(rl)
             val f = (lt ** rt) |> mapVal { case (lt, rt) => TypedFun.injectL[l, r](lt, rt) }
-            val b = pg.Tp(Either(l2 |*| r))
+            val b = pg.ctor(Either(l2 |*| r))
             (l1 |*| f |*| b)
           }
       case _: Fun.InjectR[l, r] =>
@@ -218,7 +218,7 @@ object TypeInference {
             val  l |*| lt        = newTypeParam(ll)
             val r1 |*| rt |*| r2 = newAbstractType(rl)
             val f = (lt ** rt) |> mapVal { case (lt, rt) => TypedFun.injectR[l, r](lt, rt) }
-            val b = pg.Tp(Either(l |*| r2))
+            val b = pg.ctor(Either(l |*| r2))
             (r1 |*| f |*| b)
           }
       case _: Fun.Distribute[a, b, c] =>
@@ -232,9 +232,9 @@ object TypeInference {
             val b1 |*| tb |*| b2 = newAbstractType(b)
             val c1 |*| tc |*| c2 = newAbstractType(c)
             val f = (ta ** tb ** tc) |> mapVal { case ((a, b), c) => TypedFun.distribute[a, b, c](a, b, c) }
-            val in  = Tp(Pair(a1 |*| Tp(Either(b1 |*| c1))))
+            val in  = ctor(Pair(a1 |*| ctor(Either(b1 |*| c1))))
             val a3 |*| a4 = split(a2)
-            val out = Tp(Either(Tp(Pair(a3 |*| b2)) |*| Tp(Pair(a4 |*| c2))))
+            val out = ctor(Either(ctor(Pair(a3 |*| b2)) |*| ctor(Pair(a4 |*| c2))))
             in |*| f |*| out
           }
       case _: Fun.Dup[a] =>
@@ -245,7 +245,7 @@ object TypeInference {
             val a1 |*| ta |*| a2 = newAbstractType(a)
             val a3 |*| a4 = split(a2)
             val f = ta |> mapVal { a => TypedFun.dup[a](a) }
-            a1 |*| f |*| Tp(Pair(a3 |*| a4))
+            a1 |*| f |*| ctor(Pair(a3 |*| a4))
           }
       case _: Fun.Prj1[a, b] =>
         for {
@@ -256,7 +256,7 @@ object TypeInference {
             val a1 |*| ta |*| a2 = newAbstractType(a)
             val b1 |*| tb        = newTypeParam(b)
             val f = (ta ** tb) |> mapVal { case (a, b) => TypedFun.prj1[a, b](a, b) }
-            Tp(Pair(a1 |*| b1)) |*| f |*| a2
+            ctor(Pair(a1 |*| b1)) |*| f |*| a2
           }
       case _: Fun.Prj2[a, b] =>
         for {
@@ -267,7 +267,7 @@ object TypeInference {
             val a1 |*| ta        = newTypeParam(a)
             val b1 |*| tb |*| b2 = newAbstractType(b)
             val f = (ta ** tb) |> mapVal { case (a, b) => TypedFun.prj2[a, b](a, b) }
-            Tp(Pair(a1 |*| b1)) |*| f |*| b2
+            ctor(Pair(a1 |*| b1)) |*| f |*| b2
           }
       case f: Fun.FixF[f] =>
         val tf = TypeTag.toTypeFun(f.f)
@@ -302,7 +302,7 @@ object TypeInference {
           tf <- reconstructTypes(f)
         } yield
           tf > λ { case aba |*| f |*| b1 =>
-            npg.peek(npg.tap(aba)) either {
+            npg.peek(npg.drain(aba)) either {
               case Left(aba) =>
                 NonAbstractType.isPair(aba) either {
                   case Right(ab |*| a1) =>
@@ -320,7 +320,7 @@ object TypeInference {
                             a_ |*| h |*| b
                           case Left(ab) =>
                             // (ab |*| f |*| a1 |*| b1) |> crashNow(s"TODO (${summon[SourcePos]})")
-                            val d = (f ** output(lower(npg.outlet(ab))) ** output(lower(a1)) ** output(unnest(b1)))
+                            val d = (f ** output(lower(npg.ctorO(ab))) ** output(lower(a1)) ** output(unnest(b1)))
                               |> printLine { case (((f, ab), a1), b) =>
                                 s"FUNCTION=${scala.util.Try(f.toString)}, IN-TYPE=($ab, $a1), OUT-TYPE=$b"
                               }
@@ -331,7 +331,7 @@ object TypeInference {
                     }
                   case Left(aba) =>
                     import scala.concurrent.duration.*
-                    val d = (f ** output(lower(npg.outlet(aba))) ** output(unnest(b1)))
+                    val d = (f ** output(lower(npg.ctorO(aba))) ** output(unnest(b1)))
                       |> printLine { case ((f, aba), b) =>
                         s"FUNCTION=${scala.util.Try(f.toString)}, IN-TYPE=$aba, OUT-TYPE=$b"
                       }
@@ -350,14 +350,14 @@ object TypeInference {
             val a1 |*| ta |*| a2 = newAbstractType(va)
             val b1 |*| tb |*| b2 = newAbstractType(vb)
             val tf = (ta ** tb) |> mapVal { case (ta, tb) => TypedFun.recur[a, b](ta, tb) }
-            val tIn = Tp(Pair(Tp(RecCall(a1 |*| b1)) |*| a2))
+            val tIn = ctor(Pair(ctor(RecCall(a1 |*| b1)) |*| a2))
             tIn |*| tf |*| b2
           }
       case Fun.ConstInt(n) =>
         Monad[M].pure(
           λ { case *(one) =>
-            val a = Unit(done(one)) |> Tp
-            val b = Int(done(one)) |> Tp
+            val a = Unit(done(one)) |> ctor
+            val b = Int(done(one)) |> ctor
             val tf = constantVal(TypedFun.constInt(n))
             a |*| tf |*| b
           }
@@ -365,18 +365,18 @@ object TypeInference {
       case Fun.AddInts() =>
         Monad[M].pure(
           λ { case ?(_) =>
-            val a1 = constant(done > Int.reinject > Tp)
-            val a2 = constant(done > Int.reinject > Tp)
-            val b  = constant(done > Int.reinject > Tp)
+            val a1 = constant(done > Int.reinject > ctor)
+            val a2 = constant(done > Int.reinject > ctor)
+            val b  = constant(done > Int.reinject > ctor)
             val tf = constantVal(TypedFun.addInts)
-            Tp(Pair(a1 |*| a2)) |*| tf |*| b
+            ctor(Pair(a1 |*| a2)) |*| tf |*| b
           }
         )
       case Fun.IntToString() =>
         Monad[M].pure(
           λ { case *(one) =>
-            val a = Int(done(one)) |> Tp
-            val b = String(done(one)) |> Tp
+            val a = Int(done(one)) |> ctor
+            val b = String(done(one)) |> ctor
             val tf = constantVal(TypedFun.intToString)
             a |*| tf |*| b
           }

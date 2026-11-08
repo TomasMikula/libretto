@@ -6,28 +6,26 @@ import libretto.scaletto.StarterKit.{|| as |, *}
 import scala.annotation.targetName
 
 trait Propagator[F[_], T, V] {
-  type Tp
+  type Wire
   type Outlet
 
-  def Tp: F[Tp] -⚬ Tp = typeFormer
-
-  def typeFormer: F[Tp] -⚬ Tp
-  def outlet: F[Outlet] -⚬ Outlet
-  def merge: (Tp |*| Tp) -⚬ Tp
-  def split: Tp -⚬ (Tp |*| Tp)
-  def tap: Tp -⚬ Outlet
+  def ctor: F[Wire] -⚬ Wire
+  def ctorO: F[Outlet] -⚬ Outlet
+  def merge: (Wire |*| Wire) -⚬ Wire
+  def split: Wire -⚬ (Wire |*| Wire)
+  def drain: Wire -⚬ Outlet
   def peek: Outlet -⚬ (F[Outlet] |+| Outlet)
   def write: Outlet -⚬ Val[T]
-  def output: Tp -⚬ Val[T] = tap > write
-  def close: Tp -⚬ Done
+  def close: Wire -⚬ Done
+  def probe(v: V): One -⚬ (Wire |*| Val[T])
 
-  def probe(v: V): One -⚬ (Tp |*| Val[T])
+  def output: Wire -⚬ Val[T] = drain > write
 
   trait Nested {
     val propagator: Propagator[F, T, V]
 
-    def lower: propagator.Outlet -⚬ Tp
-    def unnest: propagator.Tp -⚬ Tp
+    def lower: propagator.Outlet -⚬ Wire
+    def unnest: propagator.Wire -⚬ Wire
   }
 
   def nested: Nested
@@ -36,8 +34,8 @@ trait Propagator[F[_], T, V] {
 object Propagator {
 
   def instance[F[_], T, V](
-    tparam: V => T,
-    typeMismatch: (T, T) => T,
+    freeVar: V => T,
+    mismatch: (T, T) => T,
     forbiddenSelfRef: V => T,
   )(using TypeOps[F, T], Ordering[V]): Propagator[F, T, V] =
     val labels = Labels[V]
@@ -46,8 +44,8 @@ object Propagator {
       summon[TypeOps[F, T]],
       splitTypeParam = labels.split,
       typeParamLink = labels.split,
-      outputTypeParam = labels.unwrapOriginal > mapVal(tparam),
-      typeMismatch = typeMismatch,
+      outputTypeParam = labels.unwrapOriginal > mapVal(freeVar),
+      mismatch = mismatch,
       forbiddenSelfRef = labels.unwrapOriginal > mapVal(forbiddenSelfRef),
     )
 }
@@ -59,7 +57,7 @@ private[inference] object PropagatorImpl {
     splitTypeParam: P -⚬ (P |*| P),
     typeParamLink: labels.Label -⚬ (P |*| P),
     outputTypeParam: P -⚬ Val[T],
-    typeMismatch: (T, T) => T,
+    mismatch: (T, T) => T,
     forbiddenSelfRef: labels.Label -⚬ Val[T],
   )(using
     Junction.Positive[P],
@@ -70,7 +68,7 @@ private[inference] object PropagatorImpl {
       splitTypeParam,
       typeParamLink,
       outputTypeParam,
-      typeMismatch,
+      mismatch,
       forbiddenSelfRef,
     )
 }
@@ -87,7 +85,7 @@ private[inference] class PropagatorImpl[
   splitTypeParam: P -⚬ (P |*| P),
   typeParamLink: labels.Label -⚬ (P |*| P),
   outputTypeParam: P -⚬ Val[T],
-  typeMismatch: (T, T) => T,
+  mismatch: (T, T) => T,
   forbiddenSelfRef: labels.Label -⚬ Val[T],
 )(using
   Junction.Positive[P],
@@ -95,9 +93,9 @@ private[inference] class PropagatorImpl[
   import labels.Label
 
   private type OutletF[X] = OneOf
-    [ "TypeFormer" :: F[X]
-    | "Abstract"   :: P
-    | "TypeMismatch" :: (F[X] |*| F[X])
+    [ "Constructor"      :: F[X]
+    | "Abstract"         :: P
+    | "Mismatch"         :: (F[X] |*| F[X])
     | "ForbiddenSelfRef" :: Label
     ]
 
@@ -161,53 +159,53 @@ private[inference] class PropagatorImpl[
 
   import Negotiation.*
 
-  private type TpF[Tp] = OneOf
-    [ "TypeFormer" :: F[Tp]
-    | "TypeBroker" :: Negotiation[Tp]
-    | "TypeMismatch" :: (F[Outlet] |*| F[Outlet]) // outlets b/c no more refinement from outside allowed
+  private type WireF[Wire] = OneOf
+    [ "Constructor"      :: F[Wire]
+    | "Broker"           :: Negotiation[Wire]
+    | "Mismatch"         :: (F[Outlet] |*| F[Outlet]) // outlets b/c no more refinement from outside allowed
     | "ForbiddenSelfRef" :: Label
     ]
 
-  override opaque type Tp = Rec[TpF]
+  override opaque type Wire = Rec[WireF]
 
   private val tpPartitioning =
-    recPartitioning[TpF](OneOf.partition[TpF[Tp]])
+    recPartitioning[WireF](OneOf.partition[WireF[Wire]])
 
-  private val TypeFormer = OneOf.extractorOf(tpPartitioning)("TypeFormer")
-  private val TypeBroker = OneOf.extractorOf(tpPartitioning)("TypeBroker")
-  private val TypeMismatch = OneOf.extractorOf(tpPartitioning)("TypeMismatch")
+  private val Constructor      = OneOf.extractorOf(tpPartitioning)("Constructor")
+  private val Broker           = OneOf.extractorOf(tpPartitioning)("Broker")
+  private val Mismatch         = OneOf.extractorOf(tpPartitioning)("Mismatch")
   private val ForbiddenSelfRef = OneOf.extractorOf(tpPartitioning)("ForbiddenSelfRef")
 
-  private val refinementRequest: (Label |*| Refinement.Request[Tp]) -⚬ Tp =
+  private val refinementRequest: (Label |*| Refinement.Request[Wire]) -⚬ Wire =
     sharedCode {
-      Negotiation.Request.reinject > TypeBroker.reinject
+      Negotiation.Request.reinject > Broker.reinject
     }
 
-  private val preliminary: (Label |*| Tp) -⚬ Tp =
+  private val preliminary: (Label |*| Wire) -⚬ Wire =
     sharedCode {
-      Negotiation.Preliminary.reinject > TypeBroker.reinject
+      Negotiation.Preliminary.reinject > Broker.reinject
     }
 
-  override val typeFormer: F[Tp] -⚬ Tp =
-    TypeFormer.reinject
+  override val ctor: F[Wire] -⚬ Wire =
+    Constructor.reinject
 
-  override val outlet: F[Outlet] -⚬ Outlet =
-    Outlet.TypeFormer.reinject
+  override val ctorO: F[Outlet] -⚬ Outlet =
+    Outlet.Constructor.reinject
 
-  private lazy val makeAbstractType: Label -⚬ (Tp |*| Refinement.Response[Tp]) =
+  private lazy val makeAbstractType: Label -⚬ (Wire |*| Refinement.Response[Wire]) =
     sharedCode {
       λ { case +(lbl) =>
-        val req |*| resp = constant(Refinement.makeRequest[Tp])
+        val req |*| resp = constant(Refinement.makeRequest[Wire])
         refinementRequest(lbl |*| req) |*| resp.mapWith(occursCheck)(lbl)
       }
     }
 
-  private lazy val occursCheck: (Label |*| Tp) -⚬ Tp =
+  private lazy val occursCheck: (Label |*| Wire) -⚬ Wire =
     sharedCode {
       λ.rec { self =>
         { case lbl0 |*| t =>
           switch(t)
-            .is { case TypeBroker(Negotiation.Request(lbl |*| req)) =>
+            .is { case Broker(Negotiation.Request(lbl |*| req)) =>
               switch( labels.testEqual(lbl0 |*| lbl) )
                 .is { case InL(+(l)) => // forbidden label found
                   val t1 = ForbiddenSelfRef(l)
@@ -219,7 +217,7 @@ private[inference] class PropagatorImpl[
                 }
                 .end
             }
-            .is { case TypeBroker(Negotiation.Preliminary(lbl |*| t)) =>
+            .is { case Broker(Negotiation.Preliminary(lbl |*| t)) =>
               switch( labels.testEqual(lbl0 |*| lbl) )
                 .is { case InL(l) => // forbidden label found
                   returning(
@@ -232,11 +230,11 @@ private[inference] class PropagatorImpl[
                 }
                 .end
             }
-            .is { case TypeFormer(ft) =>
-              TypeFormer(F.mapWith[Label, Tp, Tp](self)(lbl0 |*| ft))
+            .is { case Constructor(ft) =>
+              Constructor(F.mapWith[Label, Wire, Wire](self)(lbl0 |*| ft))
             }
-            .is { case TypeMismatch(ft |*| fu) =>
-              TypeMismatch(ft.waitForF(labels.neglect(lbl0)) |*| fu)
+            .is { case Mismatch(ft |*| fu) =>
+              Mismatch(ft.waitForF(labels.neglect(lbl0)) |*| fu)
             }
             .is { case ForbiddenSelfRef(lbl) =>
               ForbiddenSelfRef(lbl waitFor labels.neglect(lbl0))
@@ -246,37 +244,37 @@ private[inference] class PropagatorImpl[
       }
     }
 
-  override lazy val merge: (Tp |*| Tp) -⚬ Tp =
+  override lazy val merge: (Wire |*| Wire) -⚬ Wire =
     sharedCode {
       λ.rec { self => a_b =>
-        val merge: $[Unlimited[(Tp |*| Tp) =⚬ Tp]] =
+        val merge: $[Unlimited[(Wire |*| Wire) =⚬ Wire]] =
           Unlimited(self).map(fun)
-        val split: $[Unlimited[Tp =⚬ (Tp |*| Tp)]] =
+        val split: $[Unlimited[Wire =⚬ (Wire |*| Wire)]] =
           Unlimited(merge).map(split_)
         merge_(split)(a_b)
       }
     }
 
-  override lazy val split: Tp -⚬ (Tp |*| Tp) =
+  override lazy val split: Wire -⚬ (Wire |*| Wire) =
     sharedCode {
       λ.rec { self => a =>
-        val split: $[Unlimited[Tp =⚬ (Tp |*| Tp)]] =
+        val split: $[Unlimited[Wire =⚬ (Wire |*| Wire)]] =
           Unlimited(self).map(fun)
-        val merge: $[Unlimited[(Tp |*| Tp) =⚬ Tp]] =
+        val merge: $[Unlimited[(Wire |*| Wire) =⚬ Wire]] =
           Unlimited(split).map(merge_)
         split_(merge)(a)
       }
     }
 
   private lazy val merge_ : (
-    /* split: */ Unlimited[Tp =⚬ (Tp |*| Tp)]
+    /* split: */ Unlimited[Wire =⚬ (Wire |*| Wire)]
   ) -⚬ (
-    (Tp |*| Tp) =⚬ Tp
+    (Wire |*| Wire) =⚬ Wire
   ) =
     sharedCode {
       λ { case *(split) =>
         λ.closure.rec { self =>
-          val merge: $[Optionally[(Tp |*| Tp) =⚬ Tp]] =
+          val merge: $[Optionally[(Wire |*| Wire) =⚬ Wire]] =
             Optionally(self).map(fun) match { case ?(m) => m }
 
           val splitOpt =
@@ -284,19 +282,19 @@ private[inference] class PropagatorImpl[
 
           { case a |*| b =>
             switch(a |*| b)
-              .is { case TypeBroker(a) |*| TypeBroker(b) => mergeNegotiations(merge, splitOpt)(a, b) }
-              .is { case TypeBroker(a) |*| TypeFormer(b) => mergeConcreteAbstract(merge, splitOpt)(b, a) }
-              .is { case TypeFormer(a) |*| TypeBroker(b) => mergeConcreteAbstract(merge, splitOpt)(a, b) }
-              .is { case TypeFormer(a) |*| TypeFormer(b) =>
+              .is { case Broker(a)  |*| Broker(b)      => mergeNegotiations(merge, splitOpt)(a, b) }
+              .is { case Broker(a)  |*| Constructor(b) => mergeConcreteAbstract(merge, splitOpt)(b, a) }
+              .is { case Constructor(a) |*| Broker(b)  => mergeConcreteAbstract(merge, splitOpt)(a, b) }
+              .is { case Constructor(a) |*| Constructor(b) =>
                 switch(F.merge(self)(a |*| b))
-                  .is { case InR(c) => TypeFormer(c) }
-                  .is { case InL(a |*| b) => TypeMismatch(F.map(subroutine(tap))(a) |*| F.map(subroutine(tap))(b)) }
+                  .is { case InR(c) => Constructor(c) }
+                  .is { case InL(a |*| b) => Mismatch(F.map(subroutine(drain))(a) |*| F.map(subroutine(drain))(b)) }
                   .end
               }
               .is { case ForbiddenSelfRef(lbl) |*| b => ForbiddenSelfRef(lbl waitFor close(b)) }
               .is { case a |*| ForbiddenSelfRef(lbl) => ForbiddenSelfRef(lbl waitFor close(a)) }
-              .is { case TypeMismatch(x |*| y) |*| b => TypeMismatch(x.waitForF(close(b)) |*| y) }
-              .is { case a |*| TypeMismatch(x |*| y) => TypeMismatch(x.waitForF(close(a)) |*| y) }
+              .is { case Mismatch(x |*| y) |*| b => Mismatch(x.waitForF(close(b)) |*| y) }
+              .is { case a |*| Mismatch(x |*| y) => Mismatch(x.waitForF(close(a)) |*| y) }
               .end
           }
         }
@@ -304,14 +302,14 @@ private[inference] class PropagatorImpl[
     }
 
   private def mergeNegotiations(
-    merge: $[Optionally[(Tp |*| Tp) =⚬ Tp]],
-    split: $[Optionally[Tp =⚬ (Tp |*| Tp)]],
+    merge: $[Optionally[(Wire |*| Wire) =⚬ Wire]],
+    split: $[Optionally[Wire =⚬ (Wire |*| Wire)]],
   )(
-    a: $[Negotiation[Tp]],
-    b: $[Negotiation[Tp]],
+    a: $[Negotiation[Wire]],
+    b: $[Negotiation[Wire]],
   )(using
     LambdaContext
-  ): $[Tp] = split match { case ?(split) =>
+  ): $[Wire] = split match { case ?(split) =>
     switch( a |*| b )
       .is { case Request(a)     |*| Request(b)     => mergeRequests(merge, split)(a, b) }
       .is { case Request(a)     |*| Preliminary(b) => mergeRequestPreliminary(merge, split)(a, b) }
@@ -331,14 +329,14 @@ private[inference] class PropagatorImpl[
     }
 
   private def mergeRequests(
-    merge: $[Optionally[(Tp |*| Tp) =⚬ Tp]],
-    split: $[Optionally[Tp =⚬ (Tp |*| Tp)]],
+    merge: $[Optionally[(Wire |*| Wire) =⚬ Wire]],
+    split: $[Optionally[Wire =⚬ (Wire |*| Wire)]],
   )(
-    nr1: $[Negotiation.Request[Tp]],
-    nr2: $[Negotiation.Request[Tp]],
+    nr1: $[Negotiation.Request[Wire]],
+    nr2: $[Negotiation.Request[Wire]],
   )(using
     LambdaContext,
-  ): $[Tp] = (merge, split) match { case (?(merge), ?(split)) =>
+  ): $[Wire] = (merge, split) match { case (?(merge), ?(split)) =>
     val aLbl |*| aReq = nr1
     val bLbl |*| bReq = nr2
     switch( labels.compare(aLbl |*| bLbl) )
@@ -351,7 +349,7 @@ private[inference] class PropagatorImpl[
         )
       }
       .is { case InR(res) =>
-        val go: $[(Negotiation.Request[Tp] |*| Refinement.Request[Tp]) =⚬ Tp] =
+        val go: $[(Negotiation.Request[Wire] |*| Refinement.Request[Wire]) =⚬ Wire] =
           λ.closure { case absTp |*| bReq =>
             val t1 |*| t2 = splitRequest(merge, split)(absTp)
             returning(t1, bReq grant t2)
@@ -366,14 +364,14 @@ private[inference] class PropagatorImpl[
   }
 
   private def mergeRequestPreliminary(
-    merge: $[Optionally[(Tp |*| Tp) =⚬ Tp]],
-    split: $[Optionally[Tp =⚬ (Tp |*| Tp)]],
+    merge: $[Optionally[(Wire |*| Wire) =⚬ Wire]],
+    split: $[Optionally[Wire =⚬ (Wire |*| Wire)]],
   )(
-    r1: $[Negotiation.Request[Tp]],
-    r2: $[Negotiation.Preliminary[Tp]],
+    r1: $[Negotiation.Request[Wire]],
+    r2: $[Negotiation.Preliminary[Wire]],
   )(using
     LambdaContext
-  ): $[Tp] = (merge, split) match { case (?(merge), ?(split)) =>
+  ): $[Wire] = (merge, split) match { case (?(merge), ?(split)) =>
     val aLbl |*| aReq = r1
     val bLbl |*| b = r2
     val bl1 |*| bl2 = labels.split(bLbl)
@@ -403,10 +401,10 @@ private[inference] class PropagatorImpl[
   }
 
   private def mergePreliminaries(
-    merge: $[(Tp |*| Tp) =⚬ Tp],
+    merge: $[(Wire |*| Wire) =⚬ Wire],
   )(using
     LambdaContext,
-  ): $[(Negotiation.Preliminary[Tp] |*| Negotiation.Preliminary[Tp]) =⚬ Tp] =
+  ): $[(Negotiation.Preliminary[Wire] |*| Negotiation.Preliminary[Wire]) =⚬ Wire] =
     λ.closure { case (aLbl |*| a) |*| (bLbl |*| b) =>
       switch( labels.compare(aLbl |*| bLbl) )
         .is { case InL(lbl) =>
@@ -427,53 +425,53 @@ private[inference] class PropagatorImpl[
     }
 
   private def mergeConcreteAbstract(
-    merge: $[Optionally[(Tp |*| Tp) =⚬ Tp]],
-    split: $[Optionally[Tp =⚬ (Tp |*| Tp)]],
+    merge: $[Optionally[(Wire |*| Wire) =⚬ Wire]],
+    split: $[Optionally[Wire =⚬ (Wire |*| Wire)]],
   )(
-    a: $[F[Tp]],
-    b: $[Negotiation[Tp]],
+    a: $[F[Wire]],
+    b: $[Negotiation[Wire]],
   )(using
     LambdaContext
-  ): $[Tp] = (merge, split) match { case (?(merge), ?(split)) =>
+  ): $[Wire] = (merge, split) match { case (?(merge), ?(split)) =>
     switch(b)
       .is { case Request(lbl |*| req) =>
-        val a1 |*| a2 = split.get(TypeFormer(a) absorbLabel lbl)
+        val a1 |*| a2 = split.get(Constructor(a) absorbLabel lbl)
         returning(a1, req grant a2)
       }
       .is { case Preliminary(lbl |*| b) =>
-        preliminary(lbl |*| merge.get(TypeFormer(a) |*| b))
+        preliminary(lbl |*| merge.get(Constructor(a) |*| b))
       }
       .end
   }
 
   private lazy val split_ : (
-    /* merge: */ Unlimited[(Tp |*| Tp) =⚬ Tp]
+    /* merge: */ Unlimited[(Wire |*| Wire) =⚬ Wire]
   ) -⚬ (
-    Tp =⚬ (Tp |*| Tp)
+    Wire =⚬ (Wire |*| Wire)
   ) =
     sharedCode {
       λ { case *(merge) =>
         λ.closure.rec { self => t =>
           switch(t)
-            .is { case TypeBroker(Request(req)) =>
+            .is { case Broker(Request(req)) =>
               splitRequest(
                 merge.optionally,
                 Optionally(self).map(fun)
               )(req)
             }
-            .is { case TypeBroker(Preliminary(lbl |*| t)) =>
+            .is { case Broker(Preliminary(lbl |*| t)) =>
               val l1 |*| l2 = labels.split(lbl)
               val t1 |*| t2 = self(t)
               preliminary(l1 |*| t1) |*| preliminary(l2 |*| t2)
             }
-            .is { case TypeFormer(ft) =>
+            .is { case Constructor(ft) =>
               val ft1 |*| ft2 = F.split(self)(ft)
-              TypeFormer(ft1) |*| TypeFormer(ft2)
+              Constructor(ft1) |*| Constructor(ft2)
             }
-            .is { case TypeMismatch(ft |*| fu) =>
+            .is { case Mismatch(ft |*| fu) =>
               val ft1 |*| ft2 = F.split(subroutine(Outlet.split))(ft)
               val fu1 |*| fu2 = F.split(subroutine(Outlet.split))(fu)
-              TypeMismatch(ft1 |*| fu1) |*| TypeMismatch(ft2 |*| fu2)
+              Mismatch(ft1 |*| fu1) |*| Mismatch(ft2 |*| fu2)
             }
             .is { case ForbiddenSelfRef(+(lbl)) =>
               ForbiddenSelfRef(lbl) |*| ForbiddenSelfRef(lbl)
@@ -484,14 +482,14 @@ private[inference] class PropagatorImpl[
     }
 
   private def splitRequest(
-    merge: $[Optionally[(Tp |*| Tp) =⚬ Tp]],
-    split: $[Optionally[Tp =⚬ (Tp |*| Tp)]],
+    merge: $[Optionally[(Wire |*| Wire) =⚬ Wire]],
+    split: $[Optionally[Wire =⚬ (Wire |*| Wire)]],
   )(
-    nr: $[Negotiation.Request[Tp]]
+    nr: $[Negotiation.Request[Wire]]
   )(using
     LambdaContext
   ):
-    $[Tp |*| Tp]
+    $[Wire |*| Wire]
   = (merge, split) match { case (?(merge), ?(split)) =>
     val lbl |*| req = nr
     val l1 |*| l2 = labels.split(lbl)
@@ -507,14 +505,14 @@ private[inference] class PropagatorImpl[
           val t11 |*| t12 = split.get(t1)
           returning(
             req grant t11,
-            tap(t12) supplyTo req2,
+            drain(t12) supplyTo req2,
           )
         }
         .is { case Declined(req1) |*| Granted(t2) =>
           val t21 |*| t22 = split.get(t2)
           returning(
             req grant t21,
-            tap(t22) supplyTo req1,
+            drain(t22) supplyTo req1,
           )
         }
         .is { case Declined(req1) |*| Declined(req2) =>
@@ -528,25 +526,25 @@ private[inference] class PropagatorImpl[
     )
   }
 
-  private val internalAwaitPosFst: (Done |*| Tp) -⚬ Tp =
+  private val internalAwaitPosFst: (Done |*| Wire) -⚬ Wire =
     import Negotiation.{Preliminary, Request}
 
     sharedCode {
       λ.rec { self =>
         { case d |*| t =>
           switch(t)
-            .is { case TypeBroker(Request(lbl |*| req))   => refinementRequest(lbl.waitFor(d) |*| req) }
-            .is { case TypeBroker(Preliminary(lbl |*| t)) => preliminary(lbl |*| self(d |*| t)) }
-            .is { case TypeFormer(ft)                     => TypeFormer(F.awaitPosFst(self)(d |*| ft)) }
-            .is { case TypeMismatch(a |*| b)              => TypeMismatch((a waitForF d) |*| b) }
-            .is { case ForbiddenSelfRef(lbl)              => ForbiddenSelfRef(lbl waitFor d) }
+            .is { case Broker(Request(lbl |*| req))   => refinementRequest(lbl.waitFor(d) |*| req) }
+            .is { case Broker(Preliminary(lbl |*| t)) => preliminary(lbl |*| self(d |*| t)) }
+            .is { case Constructor(ft)                => Constructor(F.awaitPosFst(self)(d |*| ft)) }
+            .is { case Mismatch(a |*| b)              => Mismatch((a waitForF d) |*| b) }
+            .is { case ForbiddenSelfRef(lbl)          => ForbiddenSelfRef(lbl waitFor d) }
             .end
         }
       }
     }
 
-  extension (t: $[Tp]) {
-    private infix def absorbLabel(lbl: $[Label])(using SourcePos, LambdaContext): $[Tp] =
+  extension (t: $[Wire]) {
+    private infix def absorbLabel(lbl: $[Label])(using SourcePos, LambdaContext): $[Wire] =
       internalAwaitPosFst(labels.neglect(lbl) |*| t)
   }
 
@@ -555,10 +553,10 @@ private[inference] class PropagatorImpl[
       F.awaitPosFst(subroutine(Outlet.awaitPosFst))(d |*| ft)
   }
 
-  override def probe(v: V): One -⚬ (Tp |*| Val[T]) =
+  override def probe(v: V): One -⚬ (Wire |*| Val[T]) =
     labels.create(v) > abstractTypeTap
 
-  private lazy val abstractTypeTap: Label -⚬ (Tp |*| Val[T]) =
+  private lazy val abstractTypeTap: Label -⚬ (Wire |*| Val[T]) =
     sharedCode {
       λ { lbl =>
         val l1 |*| l2 = labels.split(lbl)
@@ -577,7 +575,7 @@ private[inference] class PropagatorImpl[
       }
     }
 
-  private lazy val abstractLink: Label -⚬ (Tp |*| Tp) =
+  private lazy val abstractLink: Label -⚬ (Wire |*| Wire) =
     sharedCode {
       λ { lbl =>
         val l1 |*| l2 = labels.split(lbl)
@@ -598,7 +596,7 @@ private[inference] class PropagatorImpl[
                 switch(resp)
                   .is { case Granted(t) =>
                     // TODO: occurs check for `lbl` in `t`
-                    tap(t absorbLabel l6) supplyTo req1
+                    drain(t absorbLabel l6) supplyTo req1
                   }
                   .is { case Declined(req2) =>
                     val p1 |*| p2 = typeParamLink(l6)
@@ -616,21 +614,23 @@ private[inference] class PropagatorImpl[
       }
     }
 
-  override val close: Tp -⚬ Done =
+  override val close: Wire -⚬ Done =
     import Negotiation.{Preliminary, Request}
 
     sharedCode {
       λ.rec { self =>
         { t =>
           switch(t)
-            .is { case TypeBroker(Request(lbl |*| req)) =>
+            .is { case Broker(Request(lbl |*| req)) =>
               joinAll(Outlet.close(req.decline), labels.neglect(lbl))
             }
-            .is { case TypeBroker(Preliminary(lbl |*| t)) =>
+            .is { case Broker(Preliminary(lbl |*| t)) =>
               join(labels.neglect(lbl) |*| self(t))
             }
-            .is { case TypeFormer(ft) => F.close(self)(ft) }
-            .is { case TypeMismatch(ft |*| fu) =>
+            .is { case Constructor(ft) =>
+              F.close(self)(ft)
+            }
+            .is { case Mismatch(ft |*| fu) =>
               join(F.close(subroutine(Outlet.close))(ft) |*| F.close(subroutine(Outlet.close))(fu))
             }
             .is { case ForbiddenSelfRef(lbl) => labels.neglect(lbl) }
@@ -644,7 +644,7 @@ private[inference] class PropagatorImpl[
 
     type NLabel  = nl.labels.Label
 
-    type Q = NLabel |*| (-[Tp] |+| Tp)
+    type Q = NLabel |*| (-[Wire] |+| Wire)
 
     val splitQ: Q -⚬ (Q |*| Q) =
       sharedCode {
@@ -667,7 +667,7 @@ private[inference] class PropagatorImpl[
     val qLink: NLabel -⚬ (Q |*| Q) =
       sharedCode {
         λ { lbl =>
-          val ntp |*| tp = constant(demand[Tp])
+          val ntp |*| tp = constant(demand[Wire])
           val l1 |*| l2 = nl.labels.split(lbl)
           (l1 |*| injectL(ntp)) |*| (l2 |*| injectR(tp))
         }
@@ -697,13 +697,13 @@ private[inference] class PropagatorImpl[
           splitQ,
           qLink,
           outputQ,
-          typeMismatch,
+          mismatch,
           nl.lower > forbiddenSelfRef,
         )(using
           Junction.Positive.byFst,
         )
 
-      override val lower: propagator.Outlet -⚬ Tp =
+      override val lower: propagator.Outlet -⚬ Wire =
         sharedCode {
           λ.rec { self =>
             switch(_)
@@ -717,11 +717,11 @@ private[inference] class PropagatorImpl[
               .is { case propagator.Outlet.Abstract(lbl |*| InR(t)) =>
                 t absorbLabel nl.lower(lbl)
               }
-              .is { case propagator.Outlet.TypeFormer(ft) =>
-                TypeFormer(F.map(self)(ft))
+              .is { case propagator.Outlet.Constructor(ft) =>
+                Constructor(F.map(self)(ft))
               }
-              .is { case propagator.Outlet.TypeMismatch(ft |*| fu) =>
-                TypeMismatch(F.map(self > tap)(ft) |*| F.map(self > tap)(fu))
+              .is { case propagator.Outlet.Mismatch(ft |*| fu) =>
+                Mismatch(F.map(self > drain)(ft) |*| F.map(self > drain)(fu))
               }
               .is { case propagator.Outlet.ForbiddenSelfRef(lbl) =>
                 ForbiddenSelfRef(nl.lower(lbl))
@@ -730,23 +730,23 @@ private[inference] class PropagatorImpl[
           }
         }
 
-      override val unnest: propagator.Tp -⚬ Tp =
+      override val unnest: propagator.Wire -⚬ Wire =
         sharedCode {
-          propagator.tap > lower
+          propagator.drain > lower
         }
     }
   }
 
-  override val tap: Tp -⚬ Outlet =
+  override val drain: Wire -⚬ Outlet =
     sharedCode {
       λ.rec { self =>
         import Negotiation.{Preliminary, Request}
         switch(_)
-          .is { case TypeBroker(Request(lbl |*| req))   => req.decline waitFor labels.neglect(lbl) }
-          .is { case TypeBroker(Preliminary(lbl |*| t)) => self(t absorbLabel lbl) }
-          .is { case TypeFormer(ft)                     => Outlet.TypeFormer(F.map(self)(ft)) }
-          .is { case TypeMismatch(ft |*| fu)            => Outlet.TypeMismatch(ft |*| fu) }
-          .is { case ForbiddenSelfRef(lbl)              => Outlet.ForbiddenSelfRef(lbl) }
+          .is { case Broker(Request(lbl |*| req))   => req.decline waitFor labels.neglect(lbl) }
+          .is { case Broker(Preliminary(lbl |*| t)) => self(t absorbLabel lbl) }
+          .is { case Constructor(ft)                => Outlet.Constructor(F.map(self)(ft)) }
+          .is { case Mismatch(ft |*| fu)            => Outlet.Mismatch(ft |*| fu) }
+          .is { case ForbiddenSelfRef(lbl)          => Outlet.ForbiddenSelfRef(lbl) }
           .end
       }
     }
@@ -755,8 +755,8 @@ private[inference] class PropagatorImpl[
     sharedCode {
       λ { t =>
         switch(t)
-          .is { case Outlet.TypeFormer(ft) => injectL(ft) }
-          .is { case t                         => injectR(t) }
+          .is { case Outlet.Constructor(ft) => injectL(ft) }
+          .is { case t                      => injectR(t) }
           .end
       }
     }
@@ -766,9 +766,9 @@ private[inference] class PropagatorImpl[
       λ.rec { self =>
         { switch(_)
           .is { case Outlet.Abstract(p) => outputTypeParam(p) }
-          .is { case Outlet.TypeFormer(t) => F.output(self)(t) }
-          .is { case Outlet.TypeMismatch(t |*| u) =>
-            (F.output(self)(t) ** F.output(self)(u)) |> mapVal(typeMismatch.tupled)
+          .is { case Outlet.Constructor(t) => F.output(self)(t) }
+          .is { case Outlet.Mismatch(t |*| u) =>
+            (F.output(self)(t) ** F.output(self)(u)) |> mapVal(mismatch.tupled)
           }
           .is { case Outlet.ForbiddenSelfRef(lbl) => forbiddenSelfRef(lbl) }
           .end
@@ -780,9 +780,9 @@ private[inference] class PropagatorImpl[
     private val partitioning =
       recPartitioning[OutletF](OneOf.partition[OutletF[Outlet]])
 
-    val TypeFormer = OneOf.extractorOf(partitioning)("TypeFormer")
-    val Abstract   = OneOf.extractorOf(partitioning)("Abstract")
-    val TypeMismatch = OneOf.extractorOf(partitioning)("TypeMismatch")
+    val Constructor      = OneOf.extractorOf(partitioning)("Constructor")
+    val Abstract         = OneOf.extractorOf(partitioning)("Abstract")
+    val Mismatch         = OneOf.extractorOf(partitioning)("Mismatch")
     val ForbiddenSelfRef = OneOf.extractorOf(partitioning)("ForbiddenSelfRef")
 
     val split: Outlet -⚬ (Outlet |*| Outlet) =
@@ -794,14 +794,14 @@ private[inference] class PropagatorImpl[
                 val p1 |*| p2 = splitTypeParam(p)
                 Abstract(p1) |*| Abstract(p2)
               }
-              .is { case TypeFormer(ft) =>
+              .is { case Constructor(ft) =>
                 val ft1 |*| ft2 = F.split(self)(ft)
-                TypeFormer(ft1) |*| TypeFormer(ft2)
+                Constructor(ft1) |*| Constructor(ft2)
               }
-              .is { case TypeMismatch(ft |*| fu) =>
+              .is { case Mismatch(ft |*| fu) =>
                 val ft1 |*| ft2 = F.split(self)(ft)
                 val fu1 |*| fu2 = F.split(self)(fu)
-                TypeMismatch(ft1 |*| fu1) |*| TypeMismatch(ft2 |*| fu2)
+                Mismatch(ft1 |*| fu1) |*| Mismatch(ft2 |*| fu2)
               }
               .is { case ForbiddenSelfRef(+(lbl)) =>
                 ForbiddenSelfRef(lbl) |*| ForbiddenSelfRef(lbl)
@@ -815,9 +815,9 @@ private[inference] class PropagatorImpl[
       sharedCode {
         λ.rec { self =>
           { switch(_)
-            .is { case Abstract(p)   => neglect(outputTypeParam(p)) }
-            .is { case TypeFormer(t) => F.close(self)(t) }
-            .is { case TypeMismatch(t |*| u) => join(F.close(self)(t) |*| F.close(self)(u)) }
+            .is { case Abstract(p)           => neglect(outputTypeParam(p)) }
+            .is { case Constructor(t)        => F.close(self)(t) }
+            .is { case Mismatch(t |*| u)     => join(F.close(self)(t) |*| F.close(self)(u)) }
             .is { case ForbiddenSelfRef(lbl) => labels.neglect(lbl) }
             .end
           }
@@ -829,9 +829,9 @@ private[inference] class PropagatorImpl[
         λ.rec { self =>
           { case d |*| t =>
             switch(t)
-              .is { case Abstract(p)    => Abstract(p waitFor d) }
-              .is { case TypeFormer(ft) => TypeFormer(F.awaitPosFst(self)(d |*| ft)) }
-              .is { case TypeMismatch(ft |*| fu) => TypeMismatch(F.awaitPosFst(self)(d |*| ft) |*| fu) }
+              .is { case Abstract(p)           => Abstract(p waitFor d) }
+              .is { case Constructor(ft)       => Constructor(F.awaitPosFst(self)(d |*| ft)) }
+              .is { case Mismatch(ft |*| fu)   => Mismatch(F.awaitPosFst(self)(d |*| ft) |*| fu) }
               .is { case ForbiddenSelfRef(lbl) => ForbiddenSelfRef(lbl waitFor d) }
               .end
           }
