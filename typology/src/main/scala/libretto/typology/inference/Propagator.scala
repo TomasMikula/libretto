@@ -7,17 +7,17 @@ import scala.annotation.targetName
 
 trait Propagator[F[_], T, V] {
   type Tp
-  type TypeOutlet
+  type Outlet
 
   def Tp: F[Tp] -⚬ Tp = typeFormer
 
   def typeFormer: F[Tp] -⚬ Tp
-  def outlet: F[TypeOutlet] -⚬ TypeOutlet
+  def outlet: F[Outlet] -⚬ Outlet
   def merge: (Tp |*| Tp) -⚬ Tp
   def split: Tp -⚬ (Tp |*| Tp)
-  def tap: Tp -⚬ TypeOutlet
-  def peek: TypeOutlet -⚬ (F[TypeOutlet] |+| TypeOutlet)
-  def write: TypeOutlet -⚬ Val[T]
+  def tap: Tp -⚬ Outlet
+  def peek: Outlet -⚬ (F[Outlet] |+| Outlet)
+  def write: Outlet -⚬ Val[T]
   def output: Tp -⚬ Val[T] = tap > write
   def close: Tp -⚬ Done
 
@@ -26,7 +26,7 @@ trait Propagator[F[_], T, V] {
   trait Nested {
     val propagator: Propagator[F, T, V]
 
-    def lower: propagator.TypeOutlet -⚬ Tp
+    def lower: propagator.Outlet -⚬ Tp
     def unnest: propagator.Tp -⚬ Tp
   }
 
@@ -94,26 +94,26 @@ private[inference] class PropagatorImpl[
 ) extends Propagator[F, T, V] { self =>
   import labels.Label
 
-  private type TypeOutletF[X] = OneOf
+  private type OutletF[X] = OneOf
     [ "TypeFormer" :: F[X]
     | "Abstract"   :: P
     | "TypeMismatch" :: (F[X] |*| F[X])
     | "ForbiddenSelfRef" :: Label
     ]
 
-  override opaque type TypeOutlet = Rec[TypeOutletF]
+  override opaque type Outlet = Rec[OutletF]
 
   object Refinement {
     opaque type Request[T] = -[Response[T]]
 
     opaque type Response[T] = OneOf
       [ "Granted"  :: T
-      | "Declined" :: -[TypeOutlet]
+      | "Declined" :: -[Outlet]
       ]
 
     object Response {
-      def Granted[T] : Extractor[-⚬, |*|, Response[T], T]             = OneOf.partition[Response[T]]["Granted"]
-      def Declined[T]: Extractor[-⚬, |*|, Response[T], -[TypeOutlet]] = OneOf.partition[Response[T]]["Declined"]
+      def Granted[T] : Extractor[-⚬, |*|, Response[T], T]         = OneOf.partition[Response[T]]["Granted"]
+      def Declined[T]: Extractor[-⚬, |*|, Response[T], -[Outlet]] = OneOf.partition[Response[T]]["Declined"]
     }
     import Response.*
 
@@ -124,17 +124,17 @@ private[inference] class PropagatorImpl[
       infix def grant(t: $[T])(using SourcePos, LambdaContext): $[One] =
         Granted(t) supplyTo req
 
-      def decline(using SourcePos, LambdaContext): $[TypeOutlet] =
+      def decline(using SourcePos, LambdaContext): $[Outlet] =
         die(req contramap Declined.reinject)
 
       @targetName("closeRefinementRequest")
       def close(using SourcePos, LambdaContext): $[Done] =
-        TypeOutlet.close(req.decline)
+        Outlet.close(req.decline)
     }
 
     extension [T](resp: $[Response[T]])
       def mapWith[X, U](f: (X |*| T) -⚬ U)(x: $[X])(using SourcePos, LambdaContext)(using X: Closeable[X]): $[Response[U]] =
-        given Junction.Positive[-[TypeOutlet]] = Junction.Positive.insideInversion[TypeOutlet]
+        given Junction.Positive[-[Outlet]] = Junction.Positive.insideInversion[Outlet]
         switch(resp)
           .is { case Granted(t)  => Granted(f(x |*| t)) }
           .is { case Declined(t) => Declined(t waitFor X.close(x)) }
@@ -164,7 +164,7 @@ private[inference] class PropagatorImpl[
   private type TpF[Tp] = OneOf
     [ "TypeFormer" :: F[Tp]
     | "TypeBroker" :: Negotiation[Tp]
-    | "TypeMismatch" :: (F[TypeOutlet] |*| F[TypeOutlet]) // outlets b/c no more refinement from outside allowed
+    | "TypeMismatch" :: (F[Outlet] |*| F[Outlet]) // outlets b/c no more refinement from outside allowed
     | "ForbiddenSelfRef" :: Label
     ]
 
@@ -191,8 +191,8 @@ private[inference] class PropagatorImpl[
   override val typeFormer: F[Tp] -⚬ Tp =
     TypeFormer.reinject
 
-  override val outlet: F[TypeOutlet] -⚬ TypeOutlet =
-    TypeOutlet.TypeFormer.reinject
+  override val outlet: F[Outlet] -⚬ Outlet =
+    Outlet.TypeFormer.reinject
 
   private lazy val makeAbstractType: Label -⚬ (Tp |*| Refinement.Response[Tp]) =
     sharedCode {
@@ -471,8 +471,8 @@ private[inference] class PropagatorImpl[
               TypeFormer(ft1) |*| TypeFormer(ft2)
             }
             .is { case TypeMismatch(ft |*| fu) =>
-              val ft1 |*| ft2 = F.split(subroutine(TypeOutlet.split))(ft)
-              val fu1 |*| fu2 = F.split(subroutine(TypeOutlet.split))(fu)
+              val ft1 |*| ft2 = F.split(subroutine(Outlet.split))(ft)
+              val fu1 |*| fu2 = F.split(subroutine(Outlet.split))(fu)
               TypeMismatch(ft1 |*| fu1) |*| TypeMismatch(ft2 |*| fu2)
             }
             .is { case ForbiddenSelfRef(+(lbl)) =>
@@ -518,7 +518,7 @@ private[inference] class PropagatorImpl[
           )
         }
         .is { case Declined(req1) |*| Declined(req2) =>
-          val t1 |*| t2 = TypeOutlet.split(req.decline)
+          val t1 |*| t2 = Outlet.split(req.decline)
           returning(
             t1 supplyTo req1,
             t2 supplyTo req2,
@@ -550,9 +550,9 @@ private[inference] class PropagatorImpl[
       internalAwaitPosFst(labels.neglect(lbl) |*| t)
   }
 
-  extension (ft: $[F[TypeOutlet]]) {
-    private infix def waitForF(d: $[Done])(using SourcePos, LambdaContext): $[F[TypeOutlet]] =
-      F.awaitPosFst(subroutine(TypeOutlet.awaitPosFst))(d |*| ft)
+  extension (ft: $[F[Outlet]]) {
+    private infix def waitForF(d: $[Done])(using SourcePos, LambdaContext): $[F[Outlet]] =
+      F.awaitPosFst(subroutine(Outlet.awaitPosFst))(d |*| ft)
   }
 
   override def probe(v: V): One -⚬ (Tp |*| Val[T]) =
@@ -570,7 +570,7 @@ private[inference] class PropagatorImpl[
             .is { case Declined(req) =>
               val p1 |*| p2 = typeParamLink(l2)
               val t = outputTypeParam(p1)
-              returning(t, TypeOutlet.Abstract(p2) supplyTo req)
+              returning(t, Outlet.Abstract(p2) supplyTo req)
             }
             .end
           )
@@ -603,8 +603,8 @@ private[inference] class PropagatorImpl[
                   .is { case Declined(req2) =>
                     val p1 |*| p2 = typeParamLink(l6)
                     returning(
-                      TypeOutlet.Abstract(p1) supplyTo req1,
-                      TypeOutlet.Abstract(p2) supplyTo req2,
+                      Outlet.Abstract(p1) supplyTo req1,
+                      Outlet.Abstract(p2) supplyTo req2,
                     )
                   }
                   .end,
@@ -624,14 +624,14 @@ private[inference] class PropagatorImpl[
         { t =>
           switch(t)
             .is { case TypeBroker(Request(lbl |*| req)) =>
-              joinAll(TypeOutlet.close(req.decline), labels.neglect(lbl))
+              joinAll(Outlet.close(req.decline), labels.neglect(lbl))
             }
             .is { case TypeBroker(Preliminary(lbl |*| t)) =>
               join(labels.neglect(lbl) |*| self(t))
             }
             .is { case TypeFormer(ft) => F.close(self)(ft) }
             .is { case TypeMismatch(ft |*| fu) =>
-              join(F.close(subroutine(TypeOutlet.close))(ft) |*| F.close(subroutine(TypeOutlet.close))(fu))
+              join(F.close(subroutine(Outlet.close))(ft) |*| F.close(subroutine(Outlet.close))(fu))
             }
             .is { case ForbiddenSelfRef(lbl) => labels.neglect(lbl) }
             .end
@@ -703,27 +703,27 @@ private[inference] class PropagatorImpl[
           Junction.Positive.byFst,
         )
 
-      override val lower: propagator.TypeOutlet -⚬ Tp =
+      override val lower: propagator.Outlet -⚬ Tp =
         sharedCode {
           λ.rec { self =>
             switch(_)
-              .is { case propagator.TypeOutlet.Abstract(lbl |*| InL(nt)) =>
+              .is { case propagator.Outlet.Abstract(lbl |*| InL(nt)) =>
                 val t1 |*| t2 = abstractLink(nl.lower(lbl))
                 returning(
                   t1,
                   t2 supplyTo nt,
                 )
               }
-              .is { case propagator.TypeOutlet.Abstract(lbl |*| InR(t)) =>
+              .is { case propagator.Outlet.Abstract(lbl |*| InR(t)) =>
                 t absorbLabel nl.lower(lbl)
               }
-              .is { case propagator.TypeOutlet.TypeFormer(ft) =>
+              .is { case propagator.Outlet.TypeFormer(ft) =>
                 TypeFormer(F.map(self)(ft))
               }
-              .is { case propagator.TypeOutlet.TypeMismatch(ft |*| fu) =>
+              .is { case propagator.Outlet.TypeMismatch(ft |*| fu) =>
                 TypeMismatch(F.map(self > tap)(ft) |*| F.map(self > tap)(fu))
               }
-              .is { case propagator.TypeOutlet.ForbiddenSelfRef(lbl) =>
+              .is { case propagator.Outlet.ForbiddenSelfRef(lbl) =>
                 ForbiddenSelfRef(nl.lower(lbl))
               }
               .end
@@ -737,55 +737,55 @@ private[inference] class PropagatorImpl[
     }
   }
 
-  override val tap: Tp -⚬ TypeOutlet =
+  override val tap: Tp -⚬ Outlet =
     sharedCode {
       λ.rec { self =>
         import Negotiation.{Preliminary, Request}
         switch(_)
           .is { case TypeBroker(Request(lbl |*| req))   => req.decline waitFor labels.neglect(lbl) }
           .is { case TypeBroker(Preliminary(lbl |*| t)) => self(t absorbLabel lbl) }
-          .is { case TypeFormer(ft)                     => TypeOutlet.TypeFormer(F.map(self)(ft)) }
-          .is { case TypeMismatch(ft |*| fu)            => TypeOutlet.TypeMismatch(ft |*| fu) }
-          .is { case ForbiddenSelfRef(lbl)              => TypeOutlet.ForbiddenSelfRef(lbl) }
+          .is { case TypeFormer(ft)                     => Outlet.TypeFormer(F.map(self)(ft)) }
+          .is { case TypeMismatch(ft |*| fu)            => Outlet.TypeMismatch(ft |*| fu) }
+          .is { case ForbiddenSelfRef(lbl)              => Outlet.ForbiddenSelfRef(lbl) }
           .end
       }
     }
 
-  override val peek: TypeOutlet -⚬ (F[TypeOutlet] |+| TypeOutlet) =
+  override val peek: Outlet -⚬ (F[Outlet] |+| Outlet) =
     sharedCode {
       λ { t =>
         switch(t)
-          .is { case TypeOutlet.TypeFormer(ft) => injectL(ft) }
+          .is { case Outlet.TypeFormer(ft) => injectL(ft) }
           .is { case t                         => injectR(t) }
           .end
       }
     }
 
-  override val write: TypeOutlet -⚬ Val[T] =
+  override val write: Outlet -⚬ Val[T] =
     sharedCode {
       λ.rec { self =>
         { switch(_)
-          .is { case TypeOutlet.Abstract(p) => outputTypeParam(p) }
-          .is { case TypeOutlet.TypeFormer(t) => F.output(self)(t) }
-          .is { case TypeOutlet.TypeMismatch(t |*| u) =>
+          .is { case Outlet.Abstract(p) => outputTypeParam(p) }
+          .is { case Outlet.TypeFormer(t) => F.output(self)(t) }
+          .is { case Outlet.TypeMismatch(t |*| u) =>
             (F.output(self)(t) ** F.output(self)(u)) |> mapVal(typeMismatch.tupled)
           }
-          .is { case TypeOutlet.ForbiddenSelfRef(lbl) => forbiddenSelfRef(lbl) }
+          .is { case Outlet.ForbiddenSelfRef(lbl) => forbiddenSelfRef(lbl) }
           .end
         }
       }
     }
 
-  object TypeOutlet {
+  object Outlet {
     private val partitioning =
-      recPartitioning[TypeOutletF](OneOf.partition[TypeOutletF[TypeOutlet]])
+      recPartitioning[OutletF](OneOf.partition[OutletF[Outlet]])
 
     val TypeFormer = OneOf.extractorOf(partitioning)("TypeFormer")
     val Abstract   = OneOf.extractorOf(partitioning)("Abstract")
     val TypeMismatch = OneOf.extractorOf(partitioning)("TypeMismatch")
     val ForbiddenSelfRef = OneOf.extractorOf(partitioning)("ForbiddenSelfRef")
 
-    val split: TypeOutlet -⚬ (TypeOutlet |*| TypeOutlet) =
+    val split: Outlet -⚬ (Outlet |*| Outlet) =
       sharedCode {
         λ.rec { self =>
           { t =>
@@ -811,7 +811,7 @@ private[inference] class PropagatorImpl[
         }
       }
 
-    val close: TypeOutlet -⚬ Done =
+    val close: Outlet -⚬ Done =
       sharedCode {
         λ.rec { self =>
           { switch(_)
@@ -824,7 +824,7 @@ private[inference] class PropagatorImpl[
         }
       }
 
-    val awaitPosFst: (Done |*| TypeOutlet) -⚬ TypeOutlet =
+    val awaitPosFst: (Done |*| Outlet) -⚬ Outlet =
       sharedCode {
         λ.rec { self =>
           { case d |*| t =>
@@ -839,6 +839,6 @@ private[inference] class PropagatorImpl[
       }
   }
 
-  private given Junction.Positive[TypeOutlet] =
-    Junction.Positive.from(TypeOutlet.awaitPosFst)
+  private given Junction.Positive[Outlet] =
+    Junction.Positive.from(Outlet.awaitPosFst)
 }

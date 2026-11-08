@@ -78,7 +78,7 @@ object TypeInference {
   ): M[One -⚬ (pg.Tp |*| Val[TypedFun[A, B]] |*| pg.Tp)] = {
     import gen.newVar
     import NonAbstractType.{Either, Int, Pair, RecCall, String, Unit}
-    import pg.{Tp, TypeOutlet, merge, output, probe, split}
+    import pg.{Tp, merge, output, probe, split}
 
     val nested: pg.Nested = pg.nested
     import nested.{lower, propagator as npg, unnest}
