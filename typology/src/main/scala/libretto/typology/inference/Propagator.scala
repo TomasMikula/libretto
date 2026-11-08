@@ -37,11 +37,11 @@ object Propagator {
     freeVar: V => T,
     mismatch: (T, T) => T,
     forbiddenSelfRef: V => T,
-  )(using TypeOps[F, T], Ordering[V]): Propagator[F, T, V] =
+  )(using Unifiable[F, T], Ordering[V]): Propagator[F, T, V] =
     val labels = Labels[V]
     PropagatorImpl[F, T, labels.Label, V](
       labels,
-      summon[TypeOps[F, T]],
+      summon[Unifiable[F, T]],
       splitTypeParam = labels.split,
       typeParamLink = labels.split,
       outputTypeParam = labels.unwrapOriginal > mapVal(freeVar),
@@ -53,7 +53,7 @@ object Propagator {
 private[inference] object PropagatorImpl {
   def apply[F[_], T, P, V](
     labels: Labels[V],
-    F: TypeOps[F, T],
+    F: Unifiable[F, T],
     splitTypeParam: P -⚬ (P |*| P),
     typeParamLink: labels.Label -⚬ (P |*| P),
     outputTypeParam: P -⚬ Val[T],
@@ -81,7 +81,7 @@ private[inference] class PropagatorImpl[
   Lbls <: Labels[V],
 ](
   val labels: Lbls,
-  F: TypeOps[F, T],
+  F: Unifiable[F, T],
   splitTypeParam: P -⚬ (P |*| P),
   typeParamLink: labels.Label -⚬ (P |*| P),
   outputTypeParam: P -⚬ Val[T],

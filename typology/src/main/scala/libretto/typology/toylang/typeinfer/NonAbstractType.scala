@@ -6,7 +6,7 @@ import libretto.lambda.util.TypeEq.Refl
 import libretto.lambda.util.unapply.Unapply
 import libretto.scaletto.StarterKit.*
 import libretto.scaletto.StarterKit.dsl.{|| as |}
-import libretto.typology.inference.TypeOps
+import libretto.typology.inference.Unifiable
 import libretto.typology.kinds.{Kinds, KindN, ×, ○, ●}
 import libretto.typology.toylang.terms.TypedFun
 import libretto.typology.toylang.types
@@ -542,7 +542,7 @@ private[typeinfer] object NonAbstractType {
       }
   }
 
-  given TypeOps[NonAbstractType, Type[Label]] with {
+  given Unifiable[NonAbstractType, Type[Label]] with {
     override def map[A, B]: Sub[A, B] -⚬ (NonAbstractType[A] =⚬ NonAbstractType[B]) =
       NonAbstractType.map
 

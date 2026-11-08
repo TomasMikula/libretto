@@ -76,7 +76,7 @@ class PropagatorTests extends ScalatestStarterTestSuite {
         }
       }
 
-    given TypeOps[IType[Val[Label], _], Type] with {
+    given Unifiable[IType[Val[Label], _], Type] with {
       type IT[A] = IType[Val[Label], A]
 
       private def selfRef[A]: Val[Label] -⚬ IT[A] =
