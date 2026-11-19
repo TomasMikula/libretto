@@ -2,7 +2,7 @@ package libretto.typology.toylang.terms
 
 import libretto.typology.kinds.●
 import libretto.typology.toylang.types
-import libretto.typology.toylang.types.{Fix, Label, RecCall, TypeConstructor}
+import libretto.typology.toylang.types.{Fix, Label, RecCall}
 
 sealed trait TypedFun[A, B] {
   import TypedFun.*

@@ -10,18 +10,77 @@ import libretto.typology.types.{MultiTypeFun, OpenTypeExpr, PartialArgs, Routing
 import libretto.typology.types.kindShuffle.TransferOpt
 import libretto.typology.util.Either3
 
-opaque type Type[V] = TypeExpr[TypeConstructor[V, _, _], ○, ●]
+private enum TypeCon[V, K, L] {
+  case Native(tc: TypeConstructor[TypeCon[V, _, _], K, L])
+
+  case AbstractType[V](label: V) extends TypeCon[V, ○, ●]
+
+  case TypeMismatch[V, K, L](
+    a: TypeExpr[TypeCon[V, _, _], K, L],
+    b: TypeExpr[TypeCon[V, _, _], K, L],
+  )(using
+    private[TypeCon] val k: Kinds[K],
+    private[TypeCon] val l: Kind[L],
+  ) extends TypeCon[V, K, L]
+
+  case ForbiddenSelfRef[V, K, L](
+    v: V,
+  )(using
+    private[TypeCon] val k: Kinds[K],
+    private[TypeCon] val l: Kind[L],
+  ) extends TypeCon[V, K, L]
+
+  def outKind: Kind[L] =
+    this match
+      case Native(tc) => tc.outKind
+      case AbstractType(label) => Kind[●]
+      case TypeMismatch(a, _) => a.outKind
+      case r @ ForbiddenSelfRef(_) => r.l
+
+  def vmap[W](f: V => W): TypeCon[W, K, L] =
+    this match
+      case Native(tc) => Native(tc.tcmap([x, y] => tc => tc.vmap(f)))
+      case AbstractType(label) => AbstractType(f(label))
+      case r @ ForbiddenSelfRef(v) => import r.given; ForbiddenSelfRef(f(v))
+      case m @ TypeMismatch(a, b) =>
+        import m.given
+        TypeMismatch(
+          a.translate[TypeCon[W, _, _]]([x, y] => tc => tc.vmap(f)),
+          b.translate[TypeCon[W, _, _]]([x, y] => tc => tc.vmap(f)),
+        )
+
+}
+
+object TypeCon {
+  def native[V]: [K, L] => TypeConstructor[TypeCon[V, _, _], K, L] => TypeCon[V, K, L] =
+    [K, L] => (tc: TypeConstructor[TypeCon[V, _, _], K, L]) => TypeCon.Native(tc)
+
+  // TODO: eliminate (make illegal states unrepresentable)
+  def unsafeToPure[K, L](tc: TypeCon[Nothing, K, L]): TypeConstructor.Pure[K, L] =
+    tc match
+      case Native(tc) => TypeConstructor.Pure(tc.tcmap([x, y] => (tc: TypeCon[Nothing, x, y]) => unsafeToPure(tc)))
+      case TypeMismatch(a, b) => throw new IllegalStateException("TypeMismatch is not representable as Pure type constructor")
+      case AbstractType(nothing) => nothing
+      case ForbiddenSelfRef(nothing) => nothing
+
+}
+
+opaque type Type[V] = TypeExpr[TypeCon[V, _, _], ○, ●]
 
 object Type {
-  private type OpenExpr[V, K, L] = OpenTypeExpr[TypeConstructor[V, _, _], K, L]
+  opaque type Pure = TypeExpr[TypeConstructor.Pure, ○, ●]
 
-  def unit[V]: Type[V]   = TypeExpr.lift(TypeConstructor.UnitType())
-  def int[V]: Type[V]    = TypeExpr.lift(TypeConstructor.IntType())
-  def string[V]: Type[V] = TypeExpr.lift(TypeConstructor.StringType())
+  private type OpenExpr[V, K, L] = OpenTypeExpr[TypeCon[V, _, _], K, L]
+
+  import TypeCon.Native.apply as con
+
+  def unit[V]: Type[V]   = TypeExpr.lift(con(TypeConstructor.UnitType()))
+  def int[V]: Type[V]    = TypeExpr.lift(con(TypeConstructor.IntType()))
+  def string[V]: Type[V] = TypeExpr.lift(con(TypeConstructor.StringType()))
 
   def pair[V](a: Type[V], b: Type[V]): Type[V] =
     TypeExpr.App(
-      TypeConstructor.Pair(),
+      con(TypeConstructor.Pair()),
       PartialArgs.introBoth(
         PartialArgs(a),
         PartialArgs(b),
@@ -30,15 +89,20 @@ object Type {
 
   def sum[V](a: Type[V], b: Type[V]): Type[V] =
     TypeExpr.App(
-      TypeConstructor.Sum(),
+      con(TypeConstructor.Sum()),
       PartialArgs.introBoth(
         PartialArgs(a),
         PartialArgs(b),
       ),
     )
 
-  def fix[V, K](f: TypeConstructor.Fix[V, K]): Type[V] =
-    TypeExpr.lift(f)
+  def fix[V, K](f: TypeConstructor.Fix[TypeCon[V, _, _], K]): Type[V] =
+    TypeExpr.lift(con(f))
+
+  def fixPure[V, K](f: TypeConstructor.Fix[TypeConstructor.Pure, K]): Type[V] =
+    fix:
+      f.tcmap:
+        TypeConstructor.Pure.embed[TypeCon[V, _, _]](TypeCon.native[V])
 
   def fix[V](f: Fun[V, ●, ●]): Type[V] =
     fixDecompose(f) match
@@ -88,9 +152,9 @@ object Type {
         UnhandledCase.raise(s"pfixDecompose($f)")
 
   private def pfixDecompose[V, X, Y](
-    capt: PartialArgs[TypeExpr[TypeConstructor[V, _, _], _, _], ○, X],
+    capt: PartialArgs[TypeExpr[TypeCon[V, _, _], _, _], ○, X],
     pre: Routing[● × ●, Y],
-    expr: OpenTypeExpr.LTrimmed[TypeConstructor[V, _, _], X, Y, ●],
+    expr: OpenTypeExpr.LTrimmed[TypeCon[V, _, _], X, Y, ●],
   ): PFixDecomposed[V] =
     import expr.inKind2
     import Routing.TraceSndRes.{FstEliminated, SndEliminated, Traced}
@@ -103,25 +167,25 @@ object Type {
         summon[Y =:= (y1 × y2)]
         OpenTypeExpr.LTrimmed.ltrimMore(r.tr, expr) match
           case Indeed((args, expr)) =>
-            val args1 = args.translate([k, l] => (e: OpenTypeExpr[TypeConstructor[V, _, _], k, l]) => e.unopen)
+            val args1 = args.translate([k, l] => (e: OpenTypeExpr[TypeCon[V, _, _], k, l]) => e.unopen)
             PFixDecomposed.Decomposed(Args(r.r, PartialArgs.introFst(capt, args1)), TypeConstructor.PFix(r.m, expr))
 
   enum FixDecomposed[V]:
     case NothingToFix(constantType: Type[V])
     case CapturedArgs[V, X](
       args: Args[V, ○, X],
-      pfix: TypeConstructor.PFix[V, X, ?],
+      pfix: TypeConstructor.PFix[TypeCon[V, _, _], X, ?],
     ) extends FixDecomposed[V]
 
   enum PFixDecomposed[V]:
     case NothingToFix(result: Type.Fun[V, ●, ●])
     case Decomposed[V, X](
       args: Args[V, ●, X],
-      pfix: TypeConstructor.PFix[V, X, ?]
+      pfix: TypeConstructor.PFix[TypeCon[V, _, _], X, ?]
     ) extends PFixDecomposed[V]
 
   private type Capt[V, K, L] =
-    OpenTypeExpr.Capt[TypeConstructor[V, _, _], K, L]
+    OpenTypeExpr.Capt[TypeCon[V, _, _], K, L]
 
   private def fixDecompose[V, K, X, L](
     cpt: Capt[V, K, X],
@@ -130,8 +194,8 @@ object Type {
     K =:= ○,
     Nothing,
     Exists[[Y] =>> (
-      PartialArgs[TypeExpr[TypeConstructor[V, _, _], _, _], ○, Y],
-      OpenTypeExpr.LTrimmed[TypeConstructor[V, _, _], Y, K, L],
+      PartialArgs[TypeExpr[TypeCon[V, _, _], _, _], ○, Y],
+      OpenTypeExpr.LTrimmed[TypeCon[V, _, _], Y, K, L],
     )],
   ] =
     cpt match
@@ -148,37 +212,37 @@ object Type {
             }
 
   private def fixWithCapture[V, X, K, L1, L2, L](
-    captured: Tupled[×, TypeConstructor[V, ○, _], X],
+    captured: Tupled[×, TypeCon[V, ○, _], X],
     reorg: TransferOpt[X, K, L1, L2],
     opn: OpenExpr[V, L1 × L2, L],
   ): Exists[[Y] =>> (
-    PartialArgs[TypeExpr[TypeConstructor[V, _, _], _, _], ○, Y],
-    OpenTypeExpr.LTrimmed[TypeConstructor[V, _, _], Y, K, L],
+    PartialArgs[TypeExpr[TypeCon[V, _, _], _, _], ○, Y],
+    OpenTypeExpr.LTrimmed[TypeCon[V, _, _], Y, K, L],
   )] = {
-    val c: Tupled[×, TypeExpr[TypeConstructor[V, _, _], ○, _], X] =
-      captured.trans[TypeExpr[TypeConstructor[V, _, _], ○, _]](
-        [x] => (x: TypeConstructor[V, ○, x]) =>
+    val c: Tupled[×, TypeExpr[TypeCon[V, _, _], ○, _], X] =
+      captured.trans[TypeExpr[TypeCon[V, _, _], ○, _]](
+        [x] => (x: TypeCon[V, ○, x]) =>
           given Kind[x] = x.outKind
           TypeExpr.Primitive(x)
       )
-    val cArgs: PartialArgs[TypeExpr[TypeConstructor[V, _, _], _, _], ○, X] =
+    val cArgs: PartialArgs[TypeExpr[TypeCon[V, _, _], _, _], ○, X] =
       PartialArgs.fromTupled(
         c,
-        properOutKind = [x] => (x: TypeExpr[TypeConstructor[V, _, _], ○, x]) =>
+        properOutKind = [x] => (x: TypeExpr[TypeCon[V, _, _], ○, x]) =>
           KindN(x.outKind),
       )
     OpenTypeExpr.ltrim(reorg, opn) match
       case Indeed((captured1, ltrimmed)) =>
         val cArgs1 =
-          captured1.translate[TypeExpr[TypeConstructor[V, _, _], _, _]](
-            [x, y] => (e: OpenTypeExpr[TypeConstructor[V, _, _], x, y]) =>
+          captured1.translate[TypeExpr[TypeCon[V, _, _], _, _]](
+            [x, y] => (e: OpenTypeExpr[TypeCon[V, _, _], x, y]) =>
               e.unopen
           )
         val capture =
           (cArgs > cArgs1)(
             [j, k, l] => (
-              a: PartialArgs[TypeExpr[TypeConstructor[V, _, _], _, _], j, k],
-              f: TypeExpr[TypeConstructor[V, _, _], k, l],
+              a: PartialArgs[TypeExpr[TypeCon[V, _, _], _, _], j, k],
+              f: TypeExpr[TypeCon[V, _, _], k, l],
             ) =>
               f.applyTo(a)
           )
@@ -187,7 +251,7 @@ object Type {
 
   def recCall[V](a: Type[V], b: Type[V]): Type[V] =
     TypeExpr.App(
-      TypeConstructor.RecCall(),
+      con(TypeConstructor.RecCall()),
       PartialArgs.introBoth(
         PartialArgs(a),
         PartialArgs(b),
@@ -195,18 +259,18 @@ object Type {
     )
 
   def abstractType[V](label: V): Type[V] =
-    TypeExpr.Primitive(TypeConstructor.AbstractType(label))
+    TypeExpr.Primitive(TypeCon.AbstractType(label))
 
   def typeMismatch[V](a: Type[V], b: Type[V]): Type[V] =
-    TypeExpr.Primitive(TypeConstructor.TypeMismatch(a, b))
+    TypeExpr.Primitive(TypeCon.TypeMismatch(a, b))
 
   def forbiddenSelfReference[V](v: V): Type[V] =
-    TypeExpr.Primitive(TypeConstructor.ForbiddenSelfRef(v))
+    TypeExpr.Primitive(TypeCon.ForbiddenSelfRef(v))
 
   object Pair {
     def unapply[V](t: Type[V]): Option[(Type[V], Type[V])] =
       t match {
-        case TypeExpr.App(TypeConstructor.Pair(), args) =>
+        case TypeExpr.App(TypeCon.Native(TypeConstructor.Pair()), args) =>
           PartialArgs.extract(args) match
             case Atom(a) <*> Atom(b) =>
               Some((a, b))
@@ -218,7 +282,7 @@ object Type {
   object Sum {
     def unapply[V](t: Type[V]): Option[(Type[V], Type[V])] =
       t match {
-        case TypeExpr.App(TypeConstructor.Sum(), args) =>
+        case TypeExpr.App(TypeCon.Native(TypeConstructor.Sum()), args) =>
           PartialArgs.extract(args) match
             case Atom(a) <*> Atom(b) =>
               Some((a, b))
@@ -230,7 +294,7 @@ object Type {
   object RecCall {
     def unapply[V](t: Type[V]): Option[(Type[V], Type[V])] =
       t match {
-        case TypeExpr.App(TypeConstructor.RecCall(), args) =>
+        case TypeExpr.App(TypeCon.Native(TypeConstructor.RecCall()), args) =>
           PartialArgs.extract(args) match
             case Atom(a) <*> Atom(b) =>
               Some((a, b))
@@ -242,36 +306,46 @@ object Type {
   object AbstractType {
     def unapply[V](t: Type[V]): Option[V] =
       t match {
-        case TypeExpr.Primitive(TypeConstructor.AbstractType(v)) => Some(v)
+        case TypeExpr.Primitive(TypeCon.AbstractType(v)) => Some(v)
         case _ => None
       }
   }
 
   extension [V](t: Type[V]) {
+    def vmap[W](f: V => W): Type[W] =
+      t.translate[TypeCon[W, _, _]]([k, l] => tc => tc.vmap(f))
+  }
+
+  extension (t: Type[Nothing]) {
+    def unsafeToPure: Type.Pure =
+      t.translate[TypeConstructor.Pure]:
+        [K, L] => (tc: TypeCon[Nothing, K, L]) =>
+          TypeCon.unsafeToPure(tc)
+  }
+
+  extension (t: Type.Pure) {
     def compile[==>[_, _], <*>[_, _], One, F[_, _], Q](
       fk: F[○, Q],
-      compilePrimitive: [k, l, q] => (F[k, q], TypeConstructor[V, k, l]) => MappedMorphism[==>, F, k, l],
+      compilePrimitive: [k, l, q] => (F[k, q], TypeConstructor.Pure[k, l]) => MappedMorphism[==>, F, k, l],
     )(using
       tgt: MonoidalCategory[==>, <*>, One],
       F: MonoidalObjectMap[F, ×, ○, <*>, One],
     ): MappedMorphism[==>, F, ○, ●]  =
-      (t: TypeExpr[TypeConstructor[V, _, _], ○, ●]).compile[==>, <*>, One, F, Q](fk, compilePrimitive)
+      (t: TypeExpr[TypeConstructor.Pure, ○, ●]).compile[==>, <*>, One, F, Q](fk, compilePrimitive)
 
-    def vmap[W](f: V => W): Type[W] =
-      t.translate[TypeConstructor[W, _, _]]([k, l] => tc => tc.vmap(f))
   }
 
-  opaque type Args[V, K, L] = MultiTypeFun[TypeConstructor[V, _, _], K, L]
+  opaque type Args[V, K, L] = MultiTypeFun[TypeCon[V, _, _], K, L]
 
   object Args {
     private[Type] def apply[V, K, L](
-      args: PartialArgs[TypeExpr[TypeConstructor[V, _, _], _, _], K, L],
+      args: PartialArgs[TypeExpr[TypeCon[V, _, _], _, _], K, L],
     ): Args[V, K, L] =
       MultiTypeFun(args)
 
     private[Type] def apply[V, J, K, L](
       r: Routing[J, K],
-      args: PartialArgs[TypeExpr[TypeConstructor[V, _, _], _, _], K, L],
+      args: PartialArgs[TypeExpr[TypeCon[V, _, _], _, _], K, L],
     ): Args[V, J, L] =
       MultiTypeFun(r, args)
 
@@ -321,16 +395,16 @@ object Type {
     }
   }
 
-  opaque type Fun[V, K, L] = TypeFun[TypeConstructor[V, _, _], K, L]
+  opaque type Fun[V, K, L] = TypeFun[TypeCon[V, _, _], K, L]
 
   object Fun {
     import TypeFun.{fromExpr, toExpr}
 
-    def lift[V, K, L](tc: TypeConstructor[V, K, L])(using
+    def lift[V, K, L](tc: TypeConstructor[TypeCon[V, _, _], K, L])(using
       Kinds[K],
       Kind[L],
     ): Fun[V, K, L] =
-      fromExpr(TypeExpr.lift(tc))
+      fromExpr(TypeExpr.lift(TypeCon.Native(tc)))
 
     def unit[V]: Type.Fun[V, ○, ●] =
       fromExpr(Type.unit)
@@ -350,7 +424,7 @@ object Type {
     def pair1[V](a: Type[V]): Type.Fun[V, ●, ●] =
       fromExpr(
         TypeExpr.App(
-          TypeConstructor.Pair(),
+          con(TypeConstructor.Pair()),
           PartialArgs.introFst(PartialArgs(a)),
         )
       )
@@ -361,7 +435,7 @@ object Type {
     def pair2[V](b: Type[V]): Type.Fun[V, ●, ●] =
       fromExpr(
         TypeExpr.App(
-          TypeConstructor.Pair(),
+          con(TypeConstructor.Pair()),
           PartialArgs.introSnd(PartialArgs(b)),
         )
       )
@@ -378,7 +452,7 @@ object Type {
     def sum1[V](a: Type[V]): Type.Fun[V, ●, ●] =
       fromExpr(
         TypeExpr.App(
-          TypeConstructor.Sum(),
+          con(TypeConstructor.Sum()),
           PartialArgs.introFst(PartialArgs(a)),
         )
       )
@@ -389,7 +463,7 @@ object Type {
     def sum2[V](b: Type[V]): Type.Fun[V, ●, ●] =
       fromExpr(
         TypeExpr.App(
-          TypeConstructor.Sum(),
+          con(TypeConstructor.Sum()),
           PartialArgs.introSnd(PartialArgs(b)),
         )
       )
@@ -397,7 +471,7 @@ object Type {
     def fix[V](f: Type.Fun[V, ●, ●]): Type.Fun[V, ○, ●] =
       fromExpr(Type.fix(f))
 
-    def pfix[V, P, X](f: TypeConstructor.PFix[V, P, X]): Fun[V, P, ●] =
+    def pfix[V, P, X](f: TypeConstructor.PFix[TypeCon[V, _, _], P, X]): Fun[V, P, ●] =
       import f.inKind
       lift(f)
 
@@ -412,7 +486,7 @@ object Type {
      *  Otherwise, throws an exception.
      */
     def pfixUnsafe[V, P, X](
-      f: TypeConstructor.PFix[V, P, X],
+      f: TypeConstructor.PFix[TypeCon[V, _, _], P, X],
       args: Types[V],
     ): Type[V] =
       given KindN[P] = f.g.inKind1
@@ -421,13 +495,22 @@ object Type {
         case Left(msg) =>
           throw IllegalArgumentException(msg)
         case Right(args) =>
-          TypeExpr.lift(f: TypeConstructor[V, P, ●])
+          TypeExpr.lift(TypeCon.Native(f): TypeCon[V, P, ●])
             .applyTo(args)
+
+    def pfixPureUnsafe[V, P, X](
+      f: TypeConstructor.PFix[TypeConstructor.Pure, P, X],
+      args: Types[V],
+    ): Type[V] =
+      pfixUnsafe(
+        f.tcmap(TypeConstructor.Pure.embed(TypeCon.native[V])),
+        args,
+      )
 
     private def kindCheck[V, K](
       ts: Types[V],
       k: KindN[K],
-    ): Either[String, PartialArgs[TypeExpr[TypeConstructor[V, _, _], _, _], ○, K]] =
+    ): Either[String, PartialArgs[TypeExpr[TypeCon[V, _, _], _, _], ○, K]] =
       k match
         case KindN.Type =>
           summon[K =:= ●]
@@ -455,7 +538,7 @@ object Type {
               UnhandledCase.raise(s"$e")
 
     def abstractType[V](name: V): Type.Fun[V, ○, ●] =
-      fromExpr(TypeExpr.lift(TypeConstructor.AbstractType(name)))
+      fromExpr(TypeExpr.lift(TypeCon.AbstractType(name)))
 
     def toType[V](f: Fun[V, ○, ●]): Type[V] =
       TypeFun.toExpr(f)
@@ -474,7 +557,7 @@ object Type {
         args > f
 
       def vmap[W](g: V => W): Fun[W, K, L] =
-        f.translate[TypeConstructor[W, _, _]](TypeConstructor.vmap(g))
+        f.translate[TypeCon[W, _, _]]([k, l]  => tc => tc.vmap(g))
     }
 
     extension [V, K](f: Fun[V, K, ●]) {
@@ -484,7 +567,7 @@ object Type {
 
     extension [V](f: Fun[V, ●, ●]) {
       def apply(arg: Type[V]): Type[V] =
-        (f: TypeFun[TypeConstructor[V, _, _], ●, ●]).apply(arg)
+        (f: TypeFun[TypeCon[V, _, _], ●, ●]).apply(arg)
     }
   }
 }

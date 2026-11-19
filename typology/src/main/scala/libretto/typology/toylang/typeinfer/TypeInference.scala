@@ -5,7 +5,7 @@ import libretto.scaletto.StarterKit.*
 import libretto.typology.inference.Propagator
 import libretto.typology.kinds.●
 import libretto.typology.toylang.terms.{Fun, TypedFun}
-import libretto.typology.toylang.types.{Label, Type, TypeConstructor, TypeTag}
+import libretto.typology.toylang.types.{Label, Type, TypeTag}
 import libretto.typology.util.{Either3, State}
 
 object TypeInference {

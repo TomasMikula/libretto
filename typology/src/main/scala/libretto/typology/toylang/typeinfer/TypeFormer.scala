@@ -131,12 +131,12 @@ private[typeinfer] object Types {
 }
 
 private[typeinfer] type FixOrPFix[T] = OneOf
-  [ "fix" :: Val[TypeConstructor.Fix[Nothing, ?]]
+  [ "fix" :: Val[TypeConstructor.Fix[TypeConstructor.Pure, ?]]
 
   // Parameterized fixed point.
   // The nesting of the types must correspond to the kinds of PFix type parameters.
   // Once Libretto has existentials, can use them to ensure well-kindedness statically.
-  | "pfix" :: (Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T])
+  | "pfix" :: (Val[TypeConstructor.PFix[TypeConstructor.Pure, ?, ?]] |*| Types[T])
   ]
 
 /** Libretto representation of toylang's type constructors ([[TypeConstructor]]), one that is [[Unifiable]] (usable in a [[Propagator]]). */
@@ -179,22 +179,22 @@ private[typeinfer] object TypeFormer {
   def RecCall[T]: Extractor[-⚬, |*|, TypeFormer[T], T |*| T] =
     partition[T]["recCall"]
 
-  def fix[T]: Val[TypeConstructor.Fix[Nothing, ?]] -⚬ TypeFormer[T] =
+  def fix[T]: Val[TypeConstructor.Fix[TypeConstructor.Pure, ?]] -⚬ TypeFormer[T] =
     RecType.reinject ∘ Fix.reinject
 
-  def pfixs[T]: (Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T]) -⚬ TypeFormer[T] =
+  def pfixs[T]: (Val[TypeConstructor.PFix[TypeConstructor.Pure, ?, ?]] |*| Types[T]) -⚬ TypeFormer[T] =
     RecType.reinject ∘ PFix.reinject
 
-  def pfix[T]: (Val[TypeConstructor.PFix[Nothing, ●, ?]] |*| T) -⚬ TypeFormer[T] =
+  def pfix[T]: (Val[TypeConstructor.PFix[TypeConstructor.Pure, ●, ?]] |*| T) -⚬ TypeFormer[T] =
     pfixs ∘ par(mapVal(p => p), Types.SingleType[T].reinject)
 
   def RecType[T]: Extractor[-⚬, |*|, TypeFormer[T], FixOrPFix[T]] =
     partition[T]["recType"]
 
-  def Fix[T]: Extractor[-⚬, |*|, FixOrPFix[T], Val[TypeConstructor.Fix[Nothing, ?]]] =
+  def Fix[T]: Extractor[-⚬, |*|, FixOrPFix[T], Val[TypeConstructor.Fix[TypeConstructor.Pure, ?]]] =
     OneOf.partition[FixOrPFix[T]]["fix"]
 
-  def PFix[T]: Extractor[-⚬, |*|, FixOrPFix[T], Val[TypeConstructor.PFix[Nothing, ?, ?]] |*| Types[T]] =
+  def PFix[T]: Extractor[-⚬, |*|, FixOrPFix[T], Val[TypeConstructor.PFix[TypeConstructor.Pure, ?, ?]] |*| Types[T]] =
     OneOf.partition[FixOrPFix[T]]["pfix"]
 
   def String[T]: Extractor[-⚬, |*|, TypeFormer[T], Done] =
@@ -216,7 +216,7 @@ private[typeinfer] object TypeFormer {
     val ct = new CompilationTarget[T](inject)
     import ct.{Map_○, Map_●}
 
-    t.compile[-⚬, |*|, One, ct.as, One](
+    t.unsafeToPure.compile[-⚬, |*|, One, ct.as, One](
       Map_○,
       ct.compilePrimitive,
     )(using dsl.category)
@@ -372,11 +372,11 @@ private[typeinfer] object TypeFormer {
               }
             }
             .is { case RecType(Fix(f)) =>
-              f |> mapVal { f => Type.fix(f.vmap(identity)) }
+              f |> mapVal { f => Type.fixPure(f) }
             }
             .is { case RecType(PFix(pf |*| p)) =>
               (pf ** Types.output(outputElem)(p)) |> mapVal { case (pf, p) =>
-                Type.Fun.pfixUnsafe(pf.vmap(identity), p)
+                Type.Fun.pfixPureUnsafe(pf, p)
               }
             }
             .is { case String(x) => x |> constVal(Type.string) }
@@ -447,7 +447,7 @@ private[typeinfer] object TypeFormer {
 
     def compilePFix[P, Q, X](
       pq: P as Q,
-      f: TypeConstructor.PFix[Nothing, P, X],
+      f: TypeConstructor.PFix[TypeConstructor.Pure, P, X],
     )(using
       KindN[P],
     ): Q -⚬ T =
@@ -457,10 +457,10 @@ private[typeinfer] object TypeFormer {
 
     def doCompilePrimitive[k, l, q](
       fk: k as q,
-      x: TypeConstructor[Nothing, k, l],
+      x: TypeConstructor.Pure[k, l],
     ): MappedMorphism[-⚬, as, k, l] = {
       import TypeConstructor.{Pair as _, *}
-      x match {
+      x.value match {
         case UnitType() =>
           MappedMorphism(Map_○, done > Unit.reinject > lift, Map_●)
         case IntType() =>
@@ -478,22 +478,16 @@ private[typeinfer] object TypeFormer {
         case p @ TypeConstructor.PFix(_, _) =>
           import p.g.inKind1
           MappedMorphism(fk, compilePFix(fk, p), Map_●)
-        case AbstractType(nothing) =>
-          MappedMorphism(Map_○, nothing, Map_●)
-        case TypeConstructor.TypeMismatch(a, b) =>
-          UnhandledCase.raise(s"TypeMismatch($a, $b)")
-        case TypeConstructor.ForbiddenSelfRef(v) =>
-          UnhandledCase.raise(s"ForbiddenSelfReference($v)")
       }
     }
 
     val compilePrimitive: [k, l, q] => (
       k as q,
-      TypeConstructor[Nothing, k, l],
+      TypeConstructor.Pure[k, l],
     ) => MappedMorphism[-⚬, as, k, l] =
       [k, l, q] => (
         fk: k as q,
-        x: TypeConstructor[Nothing, k, l],
+        x: TypeConstructor.Pure[k, l],
       ) =>
         doCompilePrimitive[k, l, q](fk, x)
 
