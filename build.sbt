@@ -86,18 +86,23 @@ lazy val lambda = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     ),
   )
 
-lazy val duraflow = project
+lazy val duraflow = crossProject(JVMPlatform, NativePlatform)
+  .crossType(CrossType.Pure) // all sources shared, in duraflow/src
   .in(file("duraflow"))
   .dependsOn(
-    lambda.jvm,
+    lambda,
   )
   .settings(
     name := "duraflow",
     scalacOptions ++= commonScalacOptions,
     libraryDependencies ++= Seq(
-      "org.scalatest" %% "scalatest" % ScalatestVersion % Test,
+      "org.scalatest" %%% "scalatest" % ScalatestVersion % Test,
     ),
+  )
+  .jvmSettings(
     fork := true,
+    // run from duraflow/ (not duraflow/.jvm/), so that output files (e.g. SVG visualizations) don't land in a hidden folder
+    run / baseDirectory := baseDirectory.value.getParentFile,
   )
 
 lazy val core = project
@@ -245,7 +250,8 @@ lazy val root = project
     mashupExamples,
     librettoZio,
     typology,
-    duraflow,
+    duraflow.jvm,
+    duraflow.native,
     kindville.jvm,
     kindville.js,
   )
