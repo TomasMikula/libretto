@@ -76,7 +76,7 @@ val commonScalacOptions =
     "-Xkind-projector:underscores",
   )
 
-lazy val lambda = crossProject(JVMPlatform, JSPlatform)
+lazy val lambda = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .in(file("lambda"))
   .settings(
     name := "libretto-lambda",
@@ -236,6 +236,7 @@ lazy val root = project
   .aggregate(
     lambda.jvm,
     lambda.js,
+    lambda.native,
     lambdaExamples,
     core,
     testing,
