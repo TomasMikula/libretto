@@ -28,7 +28,7 @@ import scala.quoted.{Expr, Quotes, Type, quotes}
  *  - producing a type constructor (e.g. `[A] =>> [B] =>> (A, B)`);
  *  - having a bounded type parameter (e.g. `[A <: AnyVal] =>> List[A]`).
  */
-class KindSignature[T <: AnyKind, K, L] @publicInBinary private (
+class KindSignature[T <: AnyKind, K, L] @publicInBinary private[KindSignature] ( // qualified private to work around a crash in Scala 3.7 (ExpandPrivate) when accessed from macro-generated code
   val inKinds: Kinds[K],
   val outKind: Kind[L],
 ) {

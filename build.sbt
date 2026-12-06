@@ -1,6 +1,10 @@
 resolvers += Resolver.mavenCentral
 
-ThisBuild / scalaVersion := "3.8.4"
+// 3.7.x is the last Scala 3 version whose artifacts are consumable from Scala 2.13
+ThisBuild / scalaVersion := "3.7.4"
+
+// kindville (experimental, unpublished, no dependents) requires newer Scala version
+val KindvilleScalaVersion = "3.8.4"
 
 ThisBuild / organization := "dev.continuously.libretto"
 ThisBuild / organizationHomepage := Some(url("https://continuously.dev"))
@@ -216,6 +220,7 @@ lazy val kindville = crossProject(JVMPlatform, JSPlatform)
   .in(file("kindville"))
   .settings(
     name := "kindville",
+    scalaVersion := KindvilleScalaVersion,
     publish / skip := true, // experimental project, do not publish
     scalacOptions ++= commonScalacOptions ++ Seq("-explain", "-Xcheck-macros", "-experimental"),
     libraryDependencies ++= Seq(
