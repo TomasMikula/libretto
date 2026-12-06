@@ -86,14 +86,13 @@ lazy val lambda = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     ),
   )
 
-lazy val lambdaExamples = project
-  .in(file("lambda-examples"))
+lazy val duraflow = project
+  .in(file("duraflow"))
   .dependsOn(
     lambda.jvm,
   )
   .settings(
-    name := "libretto-lambda-examples",
-    publish / skip := true, // experimental project, do not publish
+    name := "duraflow",
     scalacOptions ++= commonScalacOptions,
     libraryDependencies ++= Seq(
       "org.scalatest" %% "scalatest" % ScalatestVersion % Test,
@@ -237,7 +236,6 @@ lazy val root = project
     lambda.jvm,
     lambda.js,
     lambda.native,
-    lambdaExamples,
     core,
     testing,
     coreTests,
@@ -247,6 +245,7 @@ lazy val root = project
     mashupExamples,
     librettoZio,
     typology,
+    duraflow,
     kindville.jvm,
     kindville.js,
   )

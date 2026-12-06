@@ -15,7 +15,7 @@ _closed_ (function objects, higher-order functions).
 
 ## Examples
 
-See [lambda-examples](../lambda-examples).
+[duraflow](../duraflow).
 
 ## Presentations
 
